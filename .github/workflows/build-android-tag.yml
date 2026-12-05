@@ -1,0 +1,16 @@
+# Тег v* всегда собирает Android, даже если в коммите не менялся каталог android/.
+# У push-сборок по веткам фильтр paths остаётся в build-android.yml.
+name: Build Android app
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-android.yml
+    secrets: inherit
