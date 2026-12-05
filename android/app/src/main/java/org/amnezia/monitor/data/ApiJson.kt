@@ -150,6 +150,8 @@ object ApiJson {
         blockTs = o.obj("block")?.dbl("ts"),
         panelCountry = o.obj("theme")?.let { CountryDetect.normalize(it.str("country")) },
         panelCountrySource = o.obj("theme")?.str("source"),
+        exposure = o.str("exposure"),
+        exposureNote = o.str("exposure_note"),
     )
 
     private fun parseCurrent(o: JsonObject) = Current(

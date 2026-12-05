@@ -79,6 +79,9 @@ data class ServerSummary(
     val panelCountrySource: String? = null,
     /** Итоговое оформление (заполняет MonitorViewModel). */
     val theme: ThemeInfo? = null,
+    /** plain / headers / awg / unknown — оценка интерфейса, не отдельного клиента. */
+    val exposure: String? = null,
+    val exposureNote: String? = null,
 )
 
 data class Current(

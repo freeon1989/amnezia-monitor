@@ -195,6 +195,24 @@ def api_servers(store, cfg=None, now: Optional[float] = None) -> list:
     return cascade.annotate_servers(out, cfg)
 
 
+_EXP_RANK = {"plain": 0, "headers": 1, "unknown": 2, "awg": 3}
+NAT_NOTE = (
+    "Журнал DNS видит запросы уже после NAT: источники — 127.0.0.1 или адреса docker 172.x, "
+    "а не туннельные IP клиентов. Unbound в amnezia-dns не знает, чей это пир, и сопоставление "
+    "с allowed-ips не срабатывает. Конфиг VPN не меняется. При опросе только читается conntrack "
+    "контейнера AmneziaWG: если там сейчас один туннельный адрес шлёт DNS, свежие строки с 172.x "
+    "относятся к нему. Запросы с 127.0.0.1 — это сам контейнер, их к клиенту не приписываем."
+)
+
+
+def _exposure_summary(ifaces: dict) -> dict:
+    items = [v for v in (ifaces or {}).values() if isinstance(v, dict) and v.get("exposure")]
+    if not items:
+        return {}
+    best = min(items, key=lambda v: _EXP_RANK.get(v.get("exposure"), 9))
+    return {"exposure": best.get("exposure"), "exposure_note": best.get("note")}
+
+
 def _api_servers(store, cfg, now: float) -> list:
     out, hosts = [], _hosts(cfg)
     for n in server_names(store, cfg):
@@ -202,8 +220,10 @@ def _api_servers(store, cfg, now: float) -> list:
         blk = store.db.execute("SELECT ts, verdict FROM block_checks WHERE server=? ORDER BY ts DESC LIMIT 1",
                                (n,)).fetchone()
         block = {"verdict": blk["verdict"], "ts": blk["ts"]} if blk else None
+        st = store.get_state(f"srv:{n}", {}) or {}
+        exp = _exposure_summary(st.get("awg_ifaces") or {})
         if not last:
-            out.append({"name": n, "host": hosts.get(n), "status": "nodata", "block": block})
+            out.append({"name": n, "host": hosts.get(n), "status": "nodata", "block": block, **exp})
             continue
         out.append({
             "name": n, "host": hosts.get(n),
@@ -211,6 +231,7 @@ def _api_servers(store, cfg, now: float) -> list:
             "age": round(now - last["ts"]), "tcp_ms": last["tcp_ms"], "cpu": last["cpu_pct"],
             "mem": last["mem_pct"], "peers_online": last["peers_online"], "peers_total": last["peers_total"],
             "rx_bps": last["rx_bps"], "tx_bps": last["tx_bps"], "error": last["error"], "block": block,
+            **exp,
         })
     return out
 
@@ -321,10 +342,11 @@ def build_correlation(blocks, events, since: float, now: float) -> dict:
             if not (lo < ts <= b["ts"]):
                 continue
             lag = b["ts"] - ts
-            cur = best.get(e["client"])
+            who = (e.get("server") or "", e["client"])
+            cur = best.get(who)
             if cur is None or lag < cur["lag_sec"]:
-                best[e["client"]] = {"client": e["client"], "kind": e["kind"], "ts": ts,
-                                     "lag_sec": round(lag), "soon": lag <= CORR_SOON_SEC}
+                best[who] = {"client": e["client"], "server": e.get("server") or "", "kind": e["kind"],
+                             "ts": ts, "lag_sec": round(lag), "soon": lag <= CORR_SOON_SEC}
         if b["ts"] < since:
             continue
         hits = sorted(best.values(), key=lambda h: (not h["soon"], h["lag_sec"], h["client"]))[:4]
@@ -334,17 +356,22 @@ def build_correlation(blocks, events, since: float, now: float) -> dict:
 
     by_client = defaultdict(list)
     for e in evs:
-        by_client[e["client"]].append({"ts": float(e["ts"]), "kind": e["kind"]})
+        who = (e.get("server") or "", e["client"])
+        by_client[who].append({"ts": float(e["ts"]), "kind": e["kind"]})
     hot = []
     for m in matches:
         for h in m["hits"]:
-            if h["client"] not in hot:
-                hot.append(h["client"])
+            who = (h.get("server") or "", h["client"])
+            if who not in hot:
+                hot.append(who)
     names = hot + [c for c in by_client if c not in hot]
     clients = []
-    for name in names[:10]:
-        marks_c = sorted(by_client[name], key=lambda x: x["ts"])[-60:]
-        clients.append({"client": name, "marks": marks_c})
+    for server, name in names[:12]:
+        marks_c = sorted(by_client[(server, name)], key=lambda x: x["ts"])[-40:]
+        row = {"client": name, "marks": marks_c}
+        if server:
+            row["server"] = server
+        clients.append(row)
     public_blocks = [{"ts": b["ts"], "verdict": b["verdict"], "worsened": b["worsened"]}
                      for b in marks if b["ts"] >= since]
     return {"since": since, "now": now, "soon_sec": CORR_SOON_SEC,
@@ -461,6 +488,25 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
                     "per_user": [{"client": k, "total": sum(i["n"] for i in v), "top": v} for k, v in per.items()]})
         dns["per_user"].sort(key=lambda u: -u["total"])
         dns.update(dns_activity_from_groups(groups))
+        from amnezia_monitor import ip_is_nat
+        ip_rows = db.execute(
+            "SELECT ip, COUNT(*) n FROM dns WHERE server=? AND ts>=? GROUP BY ip", (name, since)).fetchall()
+        nat_q = sum(int(r["n"] or 0) for r in ip_rows if ip_is_nat(r["ip"] or ""))
+        all_q = sum(int(r["n"] or 0) for r in ip_rows)
+        dns["nat_queries"] = nat_q
+        dns["tunnel_queries"] = all_q - nat_q
+        dns["nat_warn"] = nat_q > 0 and nat_q * 2 >= all_q
+        if dns["nat_warn"]:
+            dns["nat_note"] = NAT_NOTE
+        for u in dns.get("clients") or []:
+            ips = u.get("ips") or []
+            u["nat"] = bool(ips) and all(ip_is_nat(i) for i in ips)
+        flows = db.execute(
+            "SELECT client, ip, SUM(flows) n, MAX(ts) last_ts FROM dns_flows "
+            "WHERE server=? AND ts>=? GROUP BY client, ip ORDER BY n DESC LIMIT 12",
+            (name, since)).fetchall()
+        dns["conntrack"] = [{"client": f["client"], "ip": f["ip"], "n": int(f["n"] or 0),
+                             "last_ts": f["last_ts"]} for f in flows]
 
     events = [{"ts": e["ts"], "kind": e["kind"], "message": e["message"]} for e in db.execute(
         "SELECT * FROM events WHERE server=? ORDER BY ts DESC LIMIT 25", (name,))]
@@ -553,6 +599,122 @@ def _with_cascade_users(store, cfg, name, result) -> dict:
 def api_cascade(store, cfg=None, now: Optional[float] = None) -> dict:
     import cascade
     return cascade.api_cascade(store, cfg, now, theme_fn=server_theme)
+
+
+def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24) -> dict:
+    """Сводка для главной: обфускация, шкала по всем серверам и DNS по клиентам."""
+    from amnezia_monitor import ip_is_nat
+    now = now or time.time()
+    since = now - hours * 3600
+    db = store.db
+    names = server_names(store, cfg)
+    servers = []
+    activity = []
+    blocks = []
+    dns_off = []
+    for name in names:
+        st = store.get_state(f"srv:{name}", {}) or {}
+        exp = _exposure_summary(st.get("awg_ifaces") or {})
+        has_rows = db.execute(
+            "SELECT 1 FROM dns WHERE server=? AND ts>=? LIMIT 1", (name, since)).fetchone()
+        status = "ok" if has_rows else (st.get("dns_status") or "no_container")
+        servers.append({"name": name, "dns_status": status, **exp})
+        if not has_rows and status in ("no_log", "no_container", "empty", "nodata"):
+            dns_off.append({"name": name, "status": status})
+    seen = {}
+    for p in db.execute(
+            "SELECT server, pubkey, client, handshake FROM peers WHERE ts>=? ORDER BY server, pubkey, ts",
+            (since,)):
+        hs = p["handshake"] or 0
+        key = (p["server"], p["pubkey"])
+        if hs > 0 and seen.get(key) != hs and since <= hs <= now:
+            activity.append({"server": p["server"], "client": p["client"], "ts": float(hs), "kind": "handshake"})
+        seen[key] = hs
+    for e in db.execute(
+            "SELECT ts, server, subject FROM events WHERE kind='client_connected' AND ts>=? AND ts<=?",
+            (since, now)):
+        if e["subject"]:
+            activity.append({"server": e["server"], "client": e["subject"], "ts": float(e["ts"]), "kind": "connect"})
+    dns_by = defaultdict(list)
+    nat_q = tunnel_q = 0
+    per = defaultdict(lambda: {"n": 0, "last_ts": None, "nat_n": 0, "domains": {}})
+    for row in db.execute(
+            "SELECT server, client, ip, domain, COUNT(*) n, MAX(ts) last_ts FROM dns "
+            "WHERE ts>=? AND ts<=? GROUP BY server, client, ip, domain", (since, now)):
+        n = int(row["n"] or 0)
+        nat = ip_is_nat(row["ip"] or "")
+        if nat:
+            nat_q += n
+        else:
+            tunnel_q += n
+        key = (row["server"], row["client"] or "")
+        slot = per[key]
+        slot["n"] += n
+        slot["nat_n"] += n if nat else 0
+        last = row["last_ts"]
+        if last is not None and (slot["last_ts"] is None or last > slot["last_ts"]):
+            slot["last_ts"] = last
+        dom = slot["domains"].setdefault(row["domain"], {"n": 0, "last_ts": None})
+        dom["n"] += n
+        if last is not None and (dom["last_ts"] is None or last > dom["last_ts"]):
+            dom["last_ts"] = last
+        if row["client"] and row["last_ts"]:
+            dns_by[(row["server"], row["client"])].append(float(row["last_ts"]))
+    for (server, client), stamps in dns_by.items():
+        for ts, _n in _bursts(stamps):
+            activity.append({"server": server, "client": client, "ts": ts, "kind": "dns"})
+    for b in db.execute(
+            "SELECT ts, server, verdict FROM block_checks WHERE ts>=? AND ts<=? ORDER BY server, ts",
+            (since, now)):
+        blocks.append({"ts": b["ts"], "verdict": b["verdict"], "server": b["server"]})
+    by_blocks, by_events = defaultdict(list), defaultdict(list)
+    for b in blocks:
+        by_blocks[b["server"]].append(b)
+    for e in activity:
+        by_events[e["server"]].append(e)
+    merged_blocks, merged_clients, merged_matches = [], [], []
+    for name in names:
+        part = build_correlation(by_blocks.get(name) or [], by_events.get(name) or [], since, now)
+        for b in part["blocks"]:
+            b["server"] = name
+            merged_blocks.append(b)
+        for c in part["clients"]:
+            c["server"] = name
+            merged_clients.append(c)
+        for m in part["matches"]:
+            m["server"] = name
+            merged_matches.append(m)
+    correlation = {"since": since, "now": now, "soon_sec": CORR_SOON_SEC, "note": CORR_NOTE,
+                   "blocks": merged_blocks, "clients": merged_clients[:12], "matches": merged_matches}
+    clients = []
+    for (server, client), slot in per.items():
+        domains = [{"domain": d, "n": v["n"], "last_ts": v["last_ts"]} for d, v in slot["domains"].items()]
+        domains.sort(key=lambda x: (-x["n"], -(x["last_ts"] or 0)))
+        clients.append({
+            "server": server, "client": client, "total": slot["n"], "last_ts": slot["last_ts"],
+            "nat": slot["nat_n"] * 2 >= slot["n"] and slot["nat_n"] > 0,
+            "top": domains[:5],
+        })
+    clients.sort(key=lambda c: -c["total"])
+    flows = [{"server": f["server"], "client": f["client"], "n": int(f["n"] or 0), "last_ts": f["last_ts"]}
+             for f in db.execute(
+                 "SELECT server, client, SUM(flows) n, MAX(ts) last_ts FROM dns_flows "
+                 "WHERE ts>=? GROUP BY server, client ORDER BY n DESC LIMIT 20", (since,))]
+    nat_warn = nat_q > 0 and nat_q * 2 >= (nat_q + tunnel_q)
+    return {
+        "now": now, "since": since,
+        "servers": servers,
+        "correlation": correlation,
+        "dns": {
+            "off": dns_off,
+            "nat_queries": nat_q,
+            "tunnel_queries": tunnel_q,
+            "nat_warn": nat_warn,
+            "nat_note": NAT_NOTE if nat_warn else None,
+            "conntrack": flows,
+            "clients": clients[:40],
+        },
+    }
 
 
 def api_snapshot(store, cfg=None, now: Optional[float] = None) -> dict:

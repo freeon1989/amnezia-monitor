@@ -159,6 +159,8 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                 try:
                     if u.path == "/api/servers":
                         return self._json(api.api_servers(store, cfg_now))
+                    if u.path == "/api/overview":
+                        return self._json(api.api_overview(store, cfg_now))
                     if u.path == "/api/cascade":
                         return self._json(api.api_cascade(store, cfg_now))
                     if u.path == "/api/blocks":

@@ -774,6 +774,74 @@ def interpret_dns_capture(text: str, rc: int, now: float) -> dict:
     return {"status": "no_log", "entries": [], "coverage_sec": None, "note": _DNS_NOTES["no_log"]}
 
 
+def ip_is_nat(ip: str) -> bool:
+    """Адрес, который Unbound видит после NAT контейнера, а не туннельный IP клиента.
+
+    127.0.0.0/8 и ::1 — сам контейнер. 172.16.0.0/12 — типичная сеть docker.
+    """
+    s = (ip or "").strip().lower()
+    if s in ("::1", "0:0:0:0:0:0:0:1"):
+        return True
+    if s.startswith("127."):
+        return True
+    parts = s.split(".")
+    if len(parts) == 4 and parts[0] == "172":
+        try:
+            second = int(parts[1])
+        except ValueError:
+            return False
+        return 16 <= second <= 31
+    return False
+
+
+_CT_FIRST = re.compile(r"src=(\S+)\s+dst=\S+\s+sport=\d+\s+dport=(\d+)")
+
+
+def parse_conntrack_dns(text: str) -> dict:
+    """Первый src у udp/53 в nf_conntrack или `conntrack -L` — IP до SNAT.
+
+    Ответный кортеж (dport уже не 53) не считается. NAT-адреса источника пропускаются.
+    """
+    counts = {}
+    for line in (text or "").splitlines():
+        if "udp" not in line.lower():
+            continue
+        m = _CT_FIRST.search(line)
+        if not m or m.group(2) != "53":
+            continue
+        ip = m.group(1)
+        if ip_is_nat(ip):
+            continue
+        counts[ip] = counts.get(ip, 0) + 1
+    return counts
+
+
+def attribute_nat_dns(entries, flows, now: float) -> None:
+    """Если в conntrack сейчас ровно один туннельный клиент, свежие строки журнала
+    с docker-IP (не 127.0.0.1) относятся к нему. Старые строки и loopback не трогаем.
+    """
+    clients = []
+    for f in flows or []:
+        ip = f.get("ip") or ""
+        name = f.get("client") or ""
+        if not name or ip_is_nat(ip) or ip_is_nat(name):
+            continue
+        if name not in clients:
+            clients.append(name)
+    if len(clients) != 1:
+        return
+    only = clients[0]
+    for e in entries or []:
+        ip = str(e.get("ip") or "")
+        if ip.startswith("127.") or ip == "::1" or not ip_is_nat(ip):
+            continue
+        ts = e.get("ts")
+        if ts is not None and now - float(ts) > 120:
+            continue
+        e["client"] = only
+        e["via_conntrack"] = True
+
+
 def apply_dns_result(res, info: dict) -> None:
     m = ip_to_client_map(res.peers)
     for e in info["entries"]:
@@ -830,6 +898,8 @@ READ_ONLY_COMMANDS = {
     # Подписи awg show и конфиг. Приватный ключ разбирается и сразу выбрасывается, в базу не пишется.
     "awg_meta": "{docker} exec {c} sh -c 'awg show all 2>/dev/null || wg show all; echo " + _AWG_SPLIT + "; "
                 "cat /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wg0.conf /opt/amnezia/wireguard/wg0.conf 2>/dev/null'",
+    # Только чтение таблицы соединений. Конфиг VPN и правила NAT не меняются.
+    "conntrack": "{docker} exec {c} sh -c 'cat /proc/net/nf_conntrack 2>/dev/null || conntrack -L -p udp --dport 53 2>/dev/null'",
     "clients": "{docker} exec {c} sh -c 'cat /opt/amnezia/{t}/clientsTable 2>/dev/null || "
                "cat /opt/amnezia/*/clientsTable 2>/dev/null'",
     # Только чтение. Активный журнал Amnezia Unbound и не более 96 ротированных файлов,
@@ -968,6 +1038,9 @@ CREATE INDEX IF NOT EXISTS idx_polls ON polls(server, ts);
 CREATE INDEX IF NOT EXISTS idx_peers ON peers(server, ts);
 CREATE INDEX IF NOT EXISTS idx_hops ON hops(entry, exit, ts);
 CREATE INDEX IF NOT EXISTS idx_events ON events(ts);
+CREATE TABLE IF NOT EXISTS dns_flows (
+  id INTEGER PRIMARY KEY, ts REAL, server TEXT, client TEXT, ip TEXT, flows INTEGER);
+CREATE INDEX IF NOT EXISTS idx_dns_flows ON dns_flows(server, ts);
 """
 
 
@@ -1048,6 +1121,7 @@ class PollResult:
     ports: Optional[list] = None                  # опубликованные порты VPN (None — не удалось прочитать)
     hops: list = field(default_factory=list)      # задержка вход→выход (только при режиме каскада)
     awg_ifaces: dict = field(default_factory=dict)  # контейнер -> {exposure, note}; без чисел Jc/H и без ключей
+    dns_flows: list = field(default_factory=list)  # снимки conntrack: туннельный IP, который сейчас шлёт DNS
 
 
 def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: float,
@@ -1115,6 +1189,16 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                 docker=srv.docker_cmd, c=shlex.quote(c["name"])))
             params = awg_params_from_sources(dump, meta if rc_m == 0 else "")
             res.awg_ifaces[c["name"]] = classify_exposure(c["type"], params)
+            rc_c, ct, _err_c = runner.run(READ_ONLY_COMMANDS["conntrack"].format(
+                docker=srv.docker_cmd, c=shlex.quote(c["name"])))
+            if rc_c == 0 and ct:
+                known = ip_to_client_map(res.peers)
+                for ip, n in parse_conntrack_dns(ct).items():
+                    res.dns_flows.append({
+                        "client": known.get(ip) or ip,
+                        "ip": ip,
+                        "flows": n,
+                    })
         res.ports = ports
         dns_c = next((c for c in res.containers if c["type"] == "dns" and c["up"]), None)
         if dns_c:
@@ -1139,6 +1223,7 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                         info = {"status": "no_log", "entries": [], "coverage_sec": None,
                                 "note": _DNS_NOTES["no_log"]}
             apply_dns_result(res, info)
+            attribute_nat_dns(res.dns, res.dns_flows, now)
         if hop_targets and res.ssh_ok:
             import cascade
             res.hops = cascade.collect_hops(runner, hop_targets)
@@ -1285,6 +1370,11 @@ def process(store: Store, cfg: Config, r: PollResult) -> list:
             new["dns_last"] = lines[-1]
         else:
             new["dns_last"] = prev.get("dns_last")
+        store.db.execute("DELETE FROM dns_flows WHERE server=? AND ts < ?", (r.server, cutoff))
+        for f in r.dns_flows or []:
+            store.db.execute(
+                "INSERT INTO dns_flows(ts, server, client, ip, flows) VALUES (?,?,?,?,?)",
+                (r.ts, r.server, f.get("client") or "", f.get("ip") or "", int(f.get("flows") or 0)))
     else:
         new["dns_status"] = prev.get("dns_status", "no_container")
         new["dns_note"] = prev.get("dns_note")

@@ -196,6 +196,16 @@ private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -
                 FlagWithDot(theme?.country, server.status)
                 Column(Modifier.weight(1f)) {
                     Text(server.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                    val exp = when (server.exposure) {
+                        "plain" -> "без обфускации" to Amber
+                        "headers" -> "handshake как WG" to Amber
+                        "awg" -> "AWG" to Green
+                        "unknown" -> "не прочиталось" to Muted
+                        else -> null
+                    }
+                    if (exp != null) {
+                        Text(exp.first, color = exp.second, style = MaterialTheme.typography.labelSmall)
+                    }
                     if (!theme?.countryName.isNullOrBlank()) {
                         Text(theme!!.countryName, color = Color(theme.accent2).let { if (it == Color.White) Muted else it }, style = MaterialTheme.typography.labelSmall)
                     }

@@ -412,6 +412,49 @@ class ExposureAndCorrelation(unittest.TestCase):
         self.assertTrue(d["correlation"]["matches"][0]["hits"][0]["soon"])
 
 
+class NatAndOverview(unittest.TestCase):
+    def test_conntrack_and_nat_warning(self):
+        text = "\n".join([
+            "ipv4 2 udp 17 20 src=10.8.1.2 dst=172.17.0.3 sport=40000 dport=53 src=172.17.0.3 dst=172.17.0.2 sport=53 dport=40000",
+            "ipv4 2 udp 17 20 src=127.0.0.1 dst=1.1.1.1 sport=1111 dport=53 src=1.1.1.1 dst=127.0.0.1 sport=53 dport=1111",
+            "ipv4 2 tcp 6 20 src=10.8.1.2 dst=172.17.0.3 sport=1 dport=53 src=172.17.0.3 dst=10.8.1.2 sport=53 dport=1",
+        ])
+        got = am.parse_conntrack_dns(text)
+        self.assertEqual(got, {"10.8.1.2": 1})
+        self.assertTrue(am.ip_is_nat("127.0.0.1"))
+        self.assertTrue(am.ip_is_nat("172.17.0.4"))
+        self.assertFalse(am.ip_is_nat("10.8.1.2"))
+        cmd = am.READ_ONLY_COMMANDS["conntrack"].format(docker="docker", c="amnezia-awg")
+        self.assertTrue(am._ALLOWED_RE.match(cmd))
+        self.assertIn("nf_conntrack", cmd)
+        entries = [{"ip": "172.17.0.4", "client": "172.17.0.4", "ts": NOW - 10, "domain": "www.example.com"}]
+        am.attribute_nat_dns(entries, [{"client": "Телефон", "ip": "10.8.1.2", "flows": 1}], NOW)
+        self.assertEqual(entries[0]["client"], "Телефон")
+        loop = [{"ip": "127.0.0.1", "client": "127.0.0.1", "ts": NOW - 5, "domain": "cloudflare.com"}]
+        am.attribute_nat_dns(loop, [{"client": "Телефон", "ip": "10.8.1.2", "flows": 1}], NOW)
+        self.assertEqual(loop[0]["client"], "127.0.0.1")
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        store.db.execute("INSERT INTO polls(ts, server, reachable, ssh_ok) VALUES (?,?,1,1)", (NOW, "s"))
+        store.db.execute(
+            "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)",
+            (NOW - 30, "s", "172.17.0.4", "172.17.0.4", "www.example.com", "example.com", "A"))
+        store.db.execute(
+            "INSERT INTO dns_flows(ts, server, client, ip, flows) VALUES (?,?,?,?,?)",
+            (NOW - 20, "s", "Телефон", "10.8.1.2", 1))
+        store.set_state("srv:s", {"dns_status": "ok", "awg_ifaces": {
+            "amnezia-awg": {"exposure": "plain", "note": "Контейнер без обфускации."}}})
+        store.commit()
+        ov = api.api_overview(store, cfg, NOW)
+        self.assertTrue(ov["dns"]["nat_warn"])
+        self.assertIn("NAT", ov["dns"]["nat_note"])
+        self.assertEqual(ov["dns"]["conntrack"][0]["client"], "Телефон")
+        self.assertEqual(api.api_servers(store, cfg, NOW)[0]["exposure"], "plain")
+        blob = json.dumps(ov)
+        self.assertNotIn("SECRET", blob)
+        self.assertNotIn("10.8.1.2", ov["dns"]["nat_note"])
+
+
 class HTTPServerTest(unittest.TestCase):
     def test_endpoints(self):
         path, cfg, _ = demo_data.demo_store()
