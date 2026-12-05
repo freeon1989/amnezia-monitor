@@ -130,6 +130,8 @@ data class UserRow(
     val up24h: Double,
     val downTotal: Double?,
     val upTotal: Double?,
+    val exposure: String? = null,
+    val exposureNote: String? = null,
 )
 
 data class DnsSite(val site: String, val count: Int)
@@ -187,6 +189,31 @@ data class DnsInfo(
 
 data class EventRow(val ts: Double, val kind: String?, val message: String)
 
+data class CorrMark(val ts: Double, val kind: String)
+
+data class CorrClient(val client: String, val exposure: String?, val marks: List<CorrMark>)
+
+data class CorrBlock(val ts: Double, val verdict: String, val worsened: Boolean)
+
+data class CorrHit(
+    val client: String,
+    val kind: String,
+    val ts: Double,
+    val lagSec: Double,
+    val soon: Boolean,
+)
+
+data class CorrMatch(val ts: Double, val verdict: String, val prev: String?, val hits: List<CorrHit>)
+
+data class Correlation(
+    val since: Double,
+    val now: Double,
+    val blocks: List<CorrBlock>,
+    val clients: List<CorrClient>,
+    val matches: List<CorrMatch>,
+    val note: String?,
+)
+
 data class ServerDetail(
     val name: String,
     val host: String?,
@@ -198,6 +225,7 @@ data class ServerDetail(
     val up24h: Double?,
     val dns: DnsInfo,
     val events: List<EventRow>,
+    val correlation: Correlation? = null,
 )
 
 data class Health(val ok: Boolean, val app: String?)

@@ -114,6 +114,23 @@ class AmneziaImportTest {
         assertFalse(ProcParse.allowed("docker restart amnezia-awg"))
         assertFalse(ProcParse.allowed("docker exec amnezia-awg sh -c 'rm -rf /'"))
         assertNull(ProcParse.safeName("amnezia-awg;rm"))
+        assertTrue(ProcParse.allowed("docker exec amnezia-awg sh -c 'awg show all 2>/dev/null || wg show all'"))
+    }
+
+    @Test
+    fun exposureFlagIgnoresSecrets() {
+        val secret = "SECRET-KEY-VALUE"
+        val old = "awg0\t$secret\tPUB\t42000\toff\t0\t0\t0\t0\t0\t1\t2\t3\t4"
+        val plain = ProcParse.exposure("awg", old, "")
+        assertEquals("plain", plain.first)
+        assertFalse(plain.second.contains(secret))
+        val custom = "interface: awg0\n  private key: $secret\n  jc: 4\n  h1: 111-111\n  h2: 222\n  h3: 333\n  h4: 444\n"
+        val awg = ProcParse.exposure("awg", "", custom)
+        assertEquals("awg", awg.first)
+        assertFalse(awg.second.contains(secret))
+        assertFalse(awg.second.contains("111"))
+        val wg = ProcParse.exposure("wireguard", "wg0\t$secret\tPUB\t51820\toff", "")
+        assertEquals("plain", wg.first)
     }
 
     @Test

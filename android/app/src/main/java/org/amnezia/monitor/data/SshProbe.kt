@@ -204,11 +204,14 @@ object SshProbe {
         val containers = ProcParse.dockerPs(ps)
         val names = linkedMapOf<String, String>()
         val peers = mutableListOf<Pair<String, WgPeer>>()
+        val exposureOf = linkedMapOf<String, Pair<String, String>>()
         for (c in containers) {
             if (!c.up || (c.type != "awg" && c.type != "wireguard")) continue
             val cname = ProcParse.safeName(c.name) ?: continue
             names.putAll(ProcParse.clientNames(exec(clientsCmd(docker, cname, c.type))))
-            for (p in ProcParse.wgPeers(exec(wgCmd(docker, cname)), nowMs / 1000)) {
+            val dump = exec(wgCmd(docker, cname))
+            exposureOf[c.name] = ProcParse.exposure(c.type, dump, exec(awgMetaCmd(docker, cname)))
+            for (p in ProcParse.wgPeers(dump, nowMs / 1000)) {
                 peers.add(c.name to p)
             }
         }
@@ -245,6 +248,8 @@ object SshProbe {
                 up24h = 0.0,
                 downTotal = p.tx.toDouble(),
                 upTotal = p.rx.toDouble(),
+                exposure = exposureOf[container]?.first,
+                exposureNote = exposureOf[container]?.second,
             )
         }.sortedWith(compareBy<UserRow> { !it.online }.thenByDescending { (it.downTotal ?: 0.0) + (it.upTotal ?: 0.0) })
         val online = users.count { it.online }
@@ -362,6 +367,10 @@ object SshProbe {
 
     private fun wgCmd(docker: String, name: String) =
         "$docker exec $name sh -c 'awg show all dump 2>/dev/null || wg show all dump'"
+
+    private fun awgMetaCmd(docker: String, name: String) =
+        "$docker exec $name sh -c 'awg show all 2>/dev/null || wg show all; echo ${ProcParse.AWG_SPLIT}; " +
+            "cat /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wg0.conf /opt/amnezia/wireguard/wg0.conf 2>/dev/null'"
 
     private fun clientsCmd(docker: String, name: String, type: String) =
         "$docker exec $name sh -c 'cat /opt/amnezia/$type/clientsTable 2>/dev/null || cat /opt/amnezia/*/clientsTable 2>/dev/null'"

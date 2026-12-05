@@ -328,6 +328,90 @@ class DnsActivity(unittest.TestCase):
         self.assertIn("d149.example.com", rev)
 
 
+class ExposureAndCorrelation(unittest.TestCase):
+    SECRET = "SECRET-KEY-VALUE"
+    HEADER_SECRET = "HEADER-SECRET-VALUE"
+
+    def test_dump_conf_and_show_do_not_keep_secrets(self):
+        old = "awg0\t%s\tPUB\t42000\toff\t4\t40\t70\t0\t0\t1\t2\t3\t4" % self.SECRET
+        new = "awg0\t%s\tPUB\t51820\t7\t50\t80\t15\t18\t0\t0\t111\t222\t333\t444\t(null)\t(null)\t(null)\t(null)\t(null)\t%s\toff\n" % (
+            self.SECRET, self.HEADER_SECRET)
+        for text in (old, new):
+            params = am.parse_awg_dump_params(text)
+            blob = repr(params)
+            self.assertNotIn(self.SECRET, blob)
+            self.assertNotIn(self.HEADER_SECRET, blob)
+        self.assertEqual(am.parse_awg_dump_params(old)["jc"], 4)
+        self.assertEqual(am.parse_awg_dump_params(old)["h1"], "1")
+        self.assertEqual(am.parse_awg_dump_params(new)["h4"], "444")
+        self.assertEqual(am.parse_awg_dump_params(new)["s1"], 15)
+        conf = "[Interface]\nPrivateKey = %s\nJc = 0\nS1 = 0\nS2 = 0\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\n[Peer]\nPresharedKey = %s\n" % (
+            self.SECRET, self.HEADER_SECRET)
+        parsed = am.parse_awg_conf(conf)
+        self.assertNotIn(self.SECRET, repr(parsed))
+        self.assertNotIn(self.HEADER_SECRET, repr(parsed))
+        self.assertEqual(am.classify_exposure("awg", parsed)["exposure"], "plain")
+        show = "interface: awg0\n  private key: %s\n  jc: 4\n  h1: 111-111\n  h2: 222\n  h3: 333\n  h4: 444\n" % self.SECRET
+        shown = am.parse_awg_show(show)
+        self.assertNotIn(self.SECRET, repr(shown))
+        self.assertEqual(am.classify_exposure("awg", shown)["exposure"], "awg")
+        hidden = am.parse_awg_show("interface: awg0\n  public key: PUB\n  listening port: 51820\n")
+        self.assertTrue(hidden.get("_headers_omitted"))
+        self.assertEqual(am.classify_exposure("awg", hidden)["exposure"], "plain")
+        self.assertEqual(am.classify_exposure("awg", {"jc": 4, "s1": 0, "s2": 0, "_headers_omitted": True})["exposure"], "headers")
+        self.assertEqual(am.classify_exposure("wireguard", {})["exposure"], "plain")
+        self.assertEqual(am.classify_exposure("awg", {})["exposure"], "unknown")
+        meta = show + am._AWG_SPLIT + "\n" + conf
+        merged = am.awg_params_from_sources("", meta)
+        self.assertNotIn(self.SECRET, repr(merged))
+        self.assertEqual(merged["h1"], "111-111")
+
+    def test_correlation_points_at_recent_client(self):
+        now = NOW
+        blocks = [
+            {"ts": now - 6 * 3600, "verdict": "ok"},
+            {"ts": now - 600, "verdict": "blocked_ru"},
+        ]
+        events = [
+            {"client": "Мама", "ts": now - 600 - 400, "kind": "handshake"},
+            {"client": "Офис", "ts": now - 5 * 3600, "kind": "dns"},
+            {"client": "Чужой", "ts": now - 8 * 3600, "kind": "handshake"},
+        ]
+        corr = api.build_correlation(blocks, events, now - 24 * 3600, now)
+        self.assertEqual(len(corr["matches"]), 1)
+        hits = corr["matches"][0]["hits"]
+        self.assertEqual(hits[0]["client"], "Мама")
+        self.assertTrue(hits[0]["soon"])
+        self.assertIn("Офис", [h["client"] for h in hits])
+        self.assertFalse(next(h["soon"] for h in hits if h["client"] == "Офис"))
+        self.assertNotIn("Чужой", [h["client"] for h in hits])
+        self.assertNotIn("111", corr["note"])
+
+    def test_api_exposes_iface_flag_without_params(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        store.db.execute(
+            "INSERT INTO polls(ts, server, reachable, ssh_ok) VALUES (?,?,1,1)", (NOW, "s"))
+        store.db.execute(
+            "INSERT INTO peers(ts, server, container, pubkey, client, handshake, rx, tx, online) "
+            "VALUES (?,?,?,?,?,?,?,?,1)",
+            (NOW, "s", "amnezia-wireguard", "K=", "Телефон", NOW - 400, 1, 2))
+        store.db.execute(
+            "INSERT INTO block_checks(ts, server, verdict, data) VALUES (?,?,?,?)",
+            (NOW - 6 * 3600, "s", "ok", "{}"))
+        store.db.execute(
+            "INSERT INTO block_checks(ts, server, verdict, data) VALUES (?,?,?,?)",
+            (NOW - 200, "s", "blocked_ru", "{}"))
+        store.set_state("srv:s", {"awg_ifaces": {"amnezia-wireguard": {
+            "exposure": "plain", "note": "Контейнер WireGuard, не AmneziaWG."}}, "dns_status": "no_log"})
+        store.commit()
+        d = api.api_server(store, cfg, "s", NOW)
+        self.assertEqual(d["users"][0]["exposure"], "plain")
+        self.assertNotIn(self.SECRET, json.dumps(d))
+        self.assertEqual(d["correlation"]["matches"][0]["hits"][0]["client"], "Телефон")
+        self.assertTrue(d["correlation"]["matches"][0]["hits"][0]["soon"])
+
+
 class HTTPServerTest(unittest.TestCase):
     def test_endpoints(self):
         path, cfg, _ = demo_data.demo_store()

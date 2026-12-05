@@ -8,8 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +49,7 @@ import org.amnezia.monitor.DetailUi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
+import org.amnezia.monitor.data.Correlation
 import org.amnezia.monitor.data.CountryDetect
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.ThemeInfo
@@ -221,6 +226,7 @@ private fun DetailBody(d: ServerDetail) {
         Text("Пиров WireGuard/AmneziaWG нет в последнем опросе.", color = Muted)
     }
     d.users.forEach { UserCard(it) }
+    CorrBlock(d.correlation)
     DnsBlock(d.name, d.dns)
     if (d.events.isNotEmpty()) {
         SectionLabel("События")
@@ -255,6 +261,15 @@ private fun UserCard(u: UserRow) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(u.client, fontWeight = FontWeight.SemiBold)
+                    if (u.exposure == "plain" || u.exposure == "headers") {
+                        Text(
+                            if (u.exposure == "plain") "без обфускации" else "handshake как WG",
+                            color = Amber,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    } else if (u.exposure == "awg") {
+                        Text("AWG", color = Green, style = MaterialTheme.typography.labelSmall)
+                    }
                     val sub = listOfNotNull(u.container, u.endpoint, u.pubkey).joinToString(" · ")
                     if (sub.isNotBlank()) Text(sub, color = Muted, style = MaterialTheme.typography.labelSmall)
                 }
@@ -275,6 +290,87 @@ private fun UserCard(u: UserRow) {
                     )
                 }
                 if (u.spark.isNotEmpty()) Sparkline(u.spark, if (u.online) Green else Muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CorrBlock(corr: Correlation?) {
+    if (corr == null) return
+    val soon = corr.matches.flatMap { it.hits }.filter { it.soon }.map { it.client }.distinct()
+    SectionLabel("Блокировки и клиенты", if (soon.isEmpty()) null else "есть близкие совпадения")
+    Card(colors = CardDefaults.cardColors(containerColor = Card), border = GlassBorder, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (corr.blocks.isEmpty()) {
+                Text(
+                    "Проверок блокировок за это окно нет. Сами они не запускаются, пока фоновая проверка выключена.",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                val span = (corr.now - corr.since).coerceAtLeast(1.0)
+                fun pct(ts: Double) = ((ts - corr.since) / span).toFloat().coerceIn(0f, 1f)
+                CorrTrack("Проверки", corr.blocks.map { pct(it.ts) to if (it.worsened) Red else Green })
+                corr.clients.forEach { client ->
+                    val hot = client.client in soon
+                    CorrTrack(
+                        client.client,
+                        client.marks.map { pct(it.ts) to if (it.kind == "dns") Cyan else if (it.kind == "connect") Amber else Green },
+                        hot,
+                    )
+                }
+            }
+            corr.matches.forEach { m ->
+                val who = if (m.hits.isEmpty()) {
+                    "рядом по времени активных клиентов не видно"
+                } else {
+                    m.hits.joinToString("; ") { h ->
+                        val kind = when (h.kind) {
+                            "handshake" -> "handshake"
+                            "connect" -> "подключение"
+                            else -> "DNS"
+                        }
+                        "${h.client} — $kind за ${fmtDuration(h.lagSec)} до проверки" + if (h.soon) " (вскоре)" else ""
+                    }
+                }
+                Text(who, color = if (m.hits.any { it.soon }) Amber else TextMain, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "Зелёная точка — handshake, бирюзовая — DNS, янтарная — подключение, красная черта — блокировка.",
+                color = Muted,
+                style = MaterialTheme.typography.labelSmall,
+            )
+            corr.note?.let { Text(it, color = Muted, style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
+private fun CorrTrack(label: String, marks: List<Pair<Float, Color>>, hot: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label,
+            modifier = Modifier.width(108.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (hot) Amber else TextMain,
+            style = MaterialTheme.typography.labelSmall,
+        )
+        BoxWithConstraints(
+            Modifier
+                .weight(1f)
+                .height(14.dp)
+                .background(Card2, RoundedCornerShape(8.dp)),
+        ) {
+            marks.forEach { (at, color) ->
+                Box(
+                    Modifier
+                        .offset(x = maxWidth * at.coerceIn(0f, 1f))
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(color, RoundedCornerShape(2.dp)),
+                )
             }
         }
     }

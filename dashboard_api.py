@@ -261,6 +261,96 @@ def peer_deltas(rows: list) -> dict:
     return res
 
 
+# Блокировка «вскоре» после клиента — до 45 минут. Между редкими проверками смотрим не дальше 6 часов.
+CORR_SOON_SEC = 45 * 60
+CORR_MAX_GAP_SEC = 6 * 3600
+DNS_BURST_GAP_SEC = 180
+_BAD_VERDICTS = {"blocked_ru", "down"}
+CORR_NOTE = (
+    "Это подсказка, не доказательство. Вердикт — момент проверки, а не секунда, когда ТСПУ начал резать порт. "
+    "Чем ближе отметка клиента к красной черте, тем он подозрительнее. Handshake есть у всех, кто был онлайн; "
+    "DNS виден только если журнал включён. Jc и H1–H4 общие на интерфейс: у отдельного клиента awg show их не показывает, "
+    "а чужие H1–H4 просто не дают установить сессию — это не отличить от выключенного устройства."
+)
+
+
+def _bursts(stamps: list, gap: float = DNS_BURST_GAP_SEC) -> list:
+    stamps = sorted(t for t in stamps if t)
+    if not stamps:
+        return []
+    start = prev = stamps[0]
+    n = 1
+    out = []
+    for t in stamps[1:]:
+        if t - prev <= gap:
+            n += 1
+            prev = t
+        else:
+            out.append((start, n))
+            start = prev = t
+            n = 1
+    out.append((start, n))
+    return out
+
+
+def build_correlation(blocks, events, since: float, now: float) -> dict:
+    """blocks: [{ts, verdict}] по времени. events: [{client, ts, kind}].
+
+    Ухудшение вердикта (стало blocked_ru или down) сопоставляется с активностью
+    в промежутке после предыдущей проверки, но не дальше 6 часов.
+    """
+    marks = []
+    prev = prev_ts = None
+    for b in sorted(blocks or [], key=lambda x: x["ts"]):
+        verdict = b.get("verdict") or "unknown"
+        worsened = verdict in _BAD_VERDICTS and prev not in _BAD_VERDICTS
+        marks.append({"ts": float(b["ts"]), "verdict": verdict, "worsened": worsened,
+                      "prev": prev, "prev_ts": prev_ts})
+        prev, prev_ts = verdict, float(b["ts"])
+
+    evs = [e for e in (events or []) if e.get("ts") and since <= float(e["ts"]) <= now and e.get("client")]
+    matches = []
+    for b in marks:
+        if not b["worsened"]:
+            continue
+        lo = b["prev_ts"] if b["prev_ts"] is not None else b["ts"] - CORR_MAX_GAP_SEC
+        lo = max(lo, b["ts"] - CORR_MAX_GAP_SEC)
+        best = {}
+        for e in evs:
+            ts = float(e["ts"])
+            if not (lo < ts <= b["ts"]):
+                continue
+            lag = b["ts"] - ts
+            cur = best.get(e["client"])
+            if cur is None or lag < cur["lag_sec"]:
+                best[e["client"]] = {"client": e["client"], "kind": e["kind"], "ts": ts,
+                                     "lag_sec": round(lag), "soon": lag <= CORR_SOON_SEC}
+        if b["ts"] < since:
+            continue
+        hits = sorted(best.values(), key=lambda h: (not h["soon"], h["lag_sec"], h["client"]))[:4]
+        matches.append({"ts": b["ts"], "verdict": b["verdict"], "prev": b["prev"],
+                        "gap_sec": None if b["prev_ts"] is None else round(b["ts"] - b["prev_ts"]),
+                        "hits": hits})
+
+    by_client = defaultdict(list)
+    for e in evs:
+        by_client[e["client"]].append({"ts": float(e["ts"]), "kind": e["kind"]})
+    hot = []
+    for m in matches:
+        for h in m["hits"]:
+            if h["client"] not in hot:
+                hot.append(h["client"])
+    names = hot + [c for c in by_client if c not in hot]
+    clients = []
+    for name in names[:10]:
+        marks_c = sorted(by_client[name], key=lambda x: x["ts"])[-60:]
+        clients.append({"client": name, "marks": marks_c})
+    public_blocks = [{"ts": b["ts"], "verdict": b["verdict"], "worsened": b["worsened"]}
+                     for b in marks if b["ts"] >= since]
+    return {"since": since, "now": now, "soon_sec": CORR_SOON_SEC,
+            "blocks": public_blocks, "clients": clients, "matches": matches, "note": CORR_NOTE}
+
+
 def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float = 24,
                buckets: int = 48, spark_points: int = 30) -> dict:
     now = now or time.time()
@@ -313,6 +403,8 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
     }
 
     # --- пользователи
+    st = store.get_state(f"srv:{name}", {}) or {}
+    ifaces = st.get("awg_ifaces") or {}
     rows = db.execute("SELECT * FROM peers WHERE server=? AND ts>=? ORDER BY pubkey, ts", (name, since)).fetchall()
     deltas = peer_deltas(rows)
     latest = {r["pubkey"]: r for r in db.execute("SELECT * FROM peers WHERE server=? AND ts=?", (name, ref_ts))}
@@ -333,13 +425,14 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
             "down_24h": sum(x[1] for x in d), "up_24h": sum(x[2] for x in d),
             "down_total": r["tx"], "up_total": r["rx"],
             "hourly": bucketize([(x[0], x[1] + x[2]) for x in d], since, now, 24, "sum"),
+            "exposure": (ifaces.get(r["container"]) or {}).get("exposure"),
+            "exposure_note": (ifaces.get(r["container"]) or {}).get("note"),
         })
     users.sort(key=lambda u: (not u["online"], -(u["down_24h"] + u["up_24h"])))
     tot_down = sum(u["down_24h"] for u in users)
     tot_up = sum(u["up_24h"] for u in users)
 
     # --- DNS
-    st = store.get_state(f"srv:{name}", {}) or {}
     dns_status = st.get("dns_status", "no_container")
     dns = {"status": dns_status, "note": st.get("dns_note") or DNS_NOTES.get(dns_status),
            "coverage_hours": None}
@@ -371,9 +464,40 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
 
     events = [{"ts": e["ts"], "kind": e["kind"], "message": e["message"]} for e in db.execute(
         "SELECT * FROM events WHERE server=? ORDER BY ts DESC LIMIT 25", (name,))]
+    activity = []
+    seen_hs = {}
+    for p in rows:
+        hs = p["handshake"] or 0
+        if hs > 0 and seen_hs.get(p["pubkey"]) != hs and since <= hs <= now:
+            activity.append({"client": p["client"], "ts": float(hs), "kind": "handshake"})
+        seen_hs[p["pubkey"]] = hs
+    for e in db.execute(
+            "SELECT ts, subject FROM events WHERE server=? AND kind='client_connected' AND ts>=? ORDER BY ts",
+            (name, since)):
+        if e["subject"]:
+            activity.append({"client": e["subject"], "ts": float(e["ts"]), "kind": "connect"})
+    dns_by = defaultdict(list)
+    for q in db.execute("SELECT client, ts FROM dns WHERE server=? AND ts>=? AND ts<=? ORDER BY client, ts",
+                        (name, since, now)):
+        if q["client"]:
+            dns_by[q["client"]].append(q["ts"])
+    for client, stamps in dns_by.items():
+        for ts, _n in _bursts(stamps):
+            activity.append({"client": client, "ts": float(ts), "kind": "dns"})
+    earlier = db.execute(
+        "SELECT ts, verdict FROM block_checks WHERE server=? AND ts<? ORDER BY ts DESC LIMIT 1",
+        (name, since)).fetchone()
+    block_rows = ([{"ts": earlier["ts"], "verdict": earlier["verdict"]}] if earlier else [])
+    block_rows += [{"ts": b["ts"], "verdict": b["verdict"]} for b in db.execute(
+        "SELECT ts, verdict FROM block_checks WHERE server=? AND ts>=? AND ts<=? ORDER BY ts",
+        (name, since, now))]
+    correlation = build_correlation(block_rows, activity, since, now)
+    exp_by_name = {u["client"]: u.get("exposure") for u in users}
+    for c in correlation["clients"]:
+        c["exposure"] = exp_by_name.get(c["client"])
     result = {"name": name, "host": _hosts(cfg).get(name), "now": now, "current": cur, "containers": containers,
             "series": series, "users": users, "totals": {"down_24h": tot_down, "up_24h": tot_up},
-            "dns": dns, "events": events}
+            "dns": dns, "events": events, "correlation": correlation}
     return _with_cascade_users(store, cfg, name, result)
 
 

@@ -352,6 +352,99 @@ object ProcParse {
         }
         return parts.takeLast(2).joinToString(".")
     }
+
+    private val AWG_SHOW = Regex("""(?i)^\s*(jc|jmin|jmax|s[1-4]|h[1-4])\s*:\s*(\S+)\s*$""")
+    private val AWG_CONF = Regex("""(?i)^\s*(jc|jmin|jmax|s[1-4]|h[1-4])\s*=\s*(\S+)\s*$""")
+    const val AWG_SPLIT = "AMNEZIA_AWG_SPLIT"
+
+    /** plain / headers / awg / unknown. Числа Jc и H в результат не входят — только вердикт и пояснение. */
+    fun exposure(proto: String, dump: String, meta: String = ""): Pair<String, String> {
+        val params = linkedMapOf<String, String>()
+        readDump(dump, params)
+        val parts = meta.split(AWG_SPLIT, limit = 2)
+        val show = linkedMapOf<String, String>()
+        val omitted = readShow(parts.getOrElse(0) { "" }, show)
+        val conf = linkedMapOf<String, String>()
+        readConf(parts.getOrElse(1) { "" }, conf)
+        for ((k, v) in conf) if (k !in params) params[k] = v
+        for ((k, v) in show) if (k !in params) params[k] = v
+        val headersOmitted = omitted && listOf("h1", "h2", "h3", "h4").none { it in params }
+        return classifyExposure(proto, params, headersOmitted)
+    }
+
+    private fun readDump(text: String, into: MutableMap<String, String>) {
+        for (line in text.lineSequence()) {
+            val f = line.trimEnd('\n').split('\t')
+            if (f.size < 14 || f.size == 9 || f.getOrNull(3)?.all { it.isDigit() } != true) continue
+            val old = f[4] == "off" || f[4].startsWith("0x")
+            val keys = if (old) {
+                listOf("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")
+            } else {
+                if (f.size < 15) continue
+                listOf("jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4")
+            }
+            val chunk = if (old) f.drop(5) else f.drop(4)
+            keys.forEachIndexed { i, key ->
+                val raw = chunk.getOrNull(i)?.trim().orEmpty()
+                if (raw.isNotEmpty() && raw != "(null)" && raw != "(none)" && key !in into) into[key] = raw
+            }
+        }
+    }
+
+    private fun readShow(text: String, into: MutableMap<String, String>): Boolean {
+        var saw = false
+        for (line in text.lineSequence()) {
+            val low = line.trim().lowercase()
+            if (low.startsWith("interface:")) {
+                saw = true
+                continue
+            }
+            if ("private key" in low || "preshared key" in low || "header protection" in low) continue
+            val m = AWG_SHOW.find(line) ?: continue
+            into.putIfAbsent(m.groupValues[1].lowercase(), m.groupValues[2])
+        }
+        return saw && listOf("h1", "h2", "h3", "h4").none { it in into }
+    }
+
+    private fun readConf(text: String, into: MutableMap<String, String>) {
+        for (line in text.lineSequence()) {
+            if (Regex("""(?i)^\s*(PrivateKey|PresharedKey|PublicKey)\s*=""").containsMatchIn(line)) continue
+            val m = AWG_CONF.find(line) ?: continue
+            into.putIfAbsent(m.groupValues[1].lowercase(), m.groupValues[2])
+        }
+    }
+
+    private fun headerDefault(value: String?, n: Int): Boolean {
+        if (value == null) return false
+        val s = value.trim()
+        return s == n.toString() || s == "$n-$n"
+    }
+
+    private fun classifyExposure(proto: String, params: Map<String, String>, headersOmitted: Boolean): Pair<String, String> {
+        val hasH = (1..4).all { params["h$it"]?.isNotBlank() == true }
+        val headersDefault = if (headersOmitted && !hasH) {
+            true
+        } else {
+            hasH && (1..4).all { headerDefault(params["h$it"], it) }
+        }
+        val junk = listOf("jc", "s1", "s2", "s3", "s4").any { (params[it]?.toIntOrNull() ?: 0) > 0 }
+        if ((hasH || headersOmitted) && !headersDefault && hasH) {
+            return "awg" to "H1–H4 на интерфейсе не равны 1–4, заголовки не как у чистого WireGuard. " +
+                "Клиент с другими H1–H4 сессию не установит. Свой Jc клиента по SSH не виден."
+        }
+        if (headersDefault && junk) {
+            return "headers" to "Заголовки handshake как у WireGuard (H1–H4 = 1–4). Мусор Jc/S1/S2 есть, " +
+                "но DPI часто узнаёт сам handshake. Параметры общие на интерфейс, не на клиента."
+        }
+        if (headersDefault) {
+            return "plain" to "Обфускации нет: H1–H4 = 1–4, Jc и S1/S2 нулевые или не заданы. " +
+                "Любой клиент этого интерфейса светит порт как обычный WireGuard."
+        }
+        if (proto == "wireguard") {
+            return "plain" to "Контейнер WireGuard, не AmneziaWG. Handshake и размер пакетов как у обычного WG."
+        }
+        return "unknown" to "Jc и H1–H4 не прочитались. Нельзя сказать, обфусцирован ли интерфейс."
+    }
 }
 
 data class WgPeer(

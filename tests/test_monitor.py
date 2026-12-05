@@ -78,6 +78,7 @@ class ParserTests(unittest.TestCase):
                 self.assertTrue(am._ALLOWED_RE.match(am.READ_ONLY_COMMANDS[key].format(docker=d)), key)
         self.assertTrue(am._ALLOWED_RE.match(am.READ_ONLY_COMMANDS["wg_dump"].format(docker="docker", c="amnezia-awg")))
         self.assertTrue(am._ALLOWED_RE.match(am.READ_ONLY_COMMANDS["clients"].format(docker="docker", c="amnezia-awg", t="awg")))
+        self.assertTrue(am._ALLOWED_RE.match(am.READ_ONLY_COMMANDS["awg_meta"].format(docker="docker", c="amnezia-awg")))
         for bad in ("rm -rf /", "docker stop amnezia-awg", "docker exec x sh -c 'wg set wg0 peer X remove'".replace("wg set", "rm"),
                     "systemctl restart docker", "cat /etc/shadow"):
             self.assertFalse(am._ALLOWED_RE.match(bad), bad)

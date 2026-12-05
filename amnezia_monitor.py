@@ -442,6 +442,185 @@ def parse_wg_dump(text: str, now: float, online_sec: int = ONLINE_HANDSHAKE_SEC)
     return peers
 
 
+_AWG_SHOW_RE = re.compile(r"^\s*(jc|jmin|jmax|s[1-4]|h[1-4])\s*:\s*(\S+)\s*$", re.I)
+_AWG_CONF_RE = re.compile(r"^\s*(jc|jmin|jmax|s[1-4]|h[1-4])\s*=\s*(\S+)\s*$", re.I)
+_AWG_SPLIT = "AMNEZIA_AWG_SPLIT"
+# Заголовки обычного WireGuard: handshake init/response, cookie, transport.
+_WG_HEADER = {1: "1", 2: "2", 3: "3", 4: "4"}
+
+
+def _awg_int(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    return int(s) if s.isdigit() else None
+
+
+def _header_is_default(value, n: int) -> bool:
+    if value is None:
+        return False
+    s = str(value).strip()
+    return s == str(n) or s == "%d-%d" % (n, n)
+
+
+def _take_awg_fields(fields: list) -> dict:
+    """Достаёт только Jc/Jmin/Jmax, S1–S4 и H1–H4. Приватный ключ и ключ защиты заголовка не читаются."""
+    if len(fields) < 14:
+        return {}
+    fw = fields[4]
+    old = fw == "off" or str(fw).startswith("0x")
+    if old:
+        chunk = fields[5:14]
+        if len(chunk) < 9:
+            return {}
+        keys = ("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")
+    else:
+        if len(fields) < 15:
+            return {}
+        chunk = fields[4:15]
+        keys = ("jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4")
+    out = {}
+    for key, raw in zip(keys, chunk):
+        raw = str(raw).strip()
+        if not raw or raw in ("(null)", "(none)"):
+            continue
+        if key.startswith("h"):
+            out[key] = raw
+        else:
+            num = _awg_int(raw)
+            if num is not None:
+                out[key] = num
+    return out
+
+
+def parse_awg_dump_params(text: str) -> dict:
+    """Параметры обфускации из строки интерфейса `awg show all dump`.
+
+    Старый dump: после fwmark идут Jc, Jmin, Jmax, S1, S2, H1–H4.
+    Новый dump: Jc…H4 сразу после порта, fwmark в конце. Пиры (9 полей) пропускаются.
+    """
+    found = {}
+    for line in (text or "").splitlines():
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 5 or len(f) == 9 or not str(f[3]).isdigit():
+            continue
+        params = _take_awg_fields(f)
+        if params:
+            found = params
+    return found
+
+
+def parse_awg_show(text: str) -> dict:
+    """Подписи `awg show`: jc, s1, h1…. Строки private key / preshared key / header protection key игнорируются.
+
+    Текущий awg show не печатает H1–H4, если они равны 1–4, и не печатает Jc, если он 0.
+    """
+    params = {}
+    saw_iface = False
+    for line in (text or "").splitlines():
+        low = line.strip().lower()
+        if low.startswith("interface:"):
+            saw_iface = True
+            continue
+        if any(k in low for k in ("private key", "preshared key", "header protection", "public key")):
+            continue
+        m = _AWG_SHOW_RE.match(line)
+        if not m:
+            continue
+        key = m.group(1).lower()
+        raw = m.group(2)
+        if key.startswith("h"):
+            params[key] = raw
+        else:
+            num = _awg_int(raw)
+            if num is not None:
+                params[key] = num
+    if saw_iface and not any(k in params for k in ("h1", "h2", "h3", "h4")):
+        params["_headers_omitted"] = True
+    return params
+
+
+def parse_awg_conf(text: str) -> dict:
+    """Jc/H1–H4 из awg0.conf. PrivateKey, PresharedKey и PublicKey отбрасываются."""
+    params = {}
+    for line in (text or "").splitlines():
+        if re.match(r"\s*(PrivateKey|PresharedKey|PublicKey)\s*=", line, re.I):
+            continue
+        m = _AWG_CONF_RE.match(line)
+        if not m:
+            continue
+        key = m.group(1).lower()
+        raw = m.group(2)
+        if key.startswith("h"):
+            params[key] = raw
+        else:
+            num = _awg_int(raw)
+            if num is not None:
+                params[key] = num
+    return params
+
+
+def awg_params_from_sources(dump: str, meta: str) -> dict:
+    """dump — живое состояние, conf — явные числа, show — подписи. Секреты в результат не попадают."""
+    show, _, conf = (meta or "").partition(_AWG_SPLIT)
+    merged = {}
+    # dump и подписи awg show — живое состояние; файл конфига только заполняет пропуски.
+    for src in (parse_awg_dump_params(dump), parse_awg_show(show), parse_awg_conf(conf)):
+        for key, value in src.items():
+            if str(key).startswith("_"):
+                if key not in merged:
+                    merged[key] = value
+                continue
+            if key not in merged:
+                merged[key] = value
+    return merged
+
+
+def classify_exposure(proto: str, params: Optional[dict]) -> dict:
+    """plain — трафик как у чистого WireGuard; headers — заголовки 1–4, но есть мусор;
+    awg — H1–H4 не дефолтные; unknown — прочитать параметры не удалось.
+
+    Это свойство интерфейса, не отдельного клиента: awg show не хранит Jc/H пира.
+    """
+    params = dict(params or {})
+    omitted = bool(params.pop("_headers_omitted", False))
+    has_h = all(params.get("h%d" % i) not in (None, "") for i in (1, 2, 3, 4))
+    if omitted and not has_h:
+        has_h = True
+        headers_default = True
+    else:
+        headers_default = has_h and all(_header_is_default(params.get("h%d" % i), i) for i in (1, 2, 3, 4))
+    junk = any((params.get(k) or 0) > 0 for k in ("jc", "s1", "s2", "s3", "s4"))
+    if has_h and not headers_default:
+        return {
+            "exposure": "awg",
+            "note": "H1–H4 на интерфейсе не равны 1–4, заголовки не как у чистого WireGuard. "
+                    "Клиент с другими H1–H4 сессию не установит, поэтому у кого handshake есть — "
+                    "заголовки совпали с сервером. Свой Jc клиента по SSH не виден.",
+        }
+    if headers_default and junk:
+        return {
+            "exposure": "headers",
+            "note": "Заголовки handshake как у WireGuard (H1–H4 = 1–4). Мусор Jc/S1/S2 есть, "
+                    "но DPI часто узнаёт сам handshake. Параметры общие на интерфейс, не на клиента.",
+        }
+    if headers_default and not junk:
+        return {
+            "exposure": "plain",
+            "note": "Обфускации нет: H1–H4 = 1–4, Jc и S1/S2 нулевые или не заданы. "
+                    "Любой клиент этого интерфейса светит порт как обычный WireGuard.",
+        }
+    if proto == "wireguard":
+        return {
+            "exposure": "plain",
+            "note": "Контейнер WireGuard, не AmneziaWG. Handshake и размер пакетов как у обычного WG.",
+        }
+    return {
+        "exposure": "unknown",
+        "note": "Jc и H1–H4 не прочитались. Нельзя сказать, обфусцирован ли интерфейс.",
+    }
+
+
 def parse_clients_table(text: str) -> dict:
     """clientsTable Amnezia: JSON-массив [{"clientId": <pubkey>, "userData": {"clientName": ...}}]."""
     try:
@@ -648,6 +827,9 @@ READ_ONLY_COMMANDS = {
     # docker_cmd подставляется из конфига ("docker" или "sudo -n docker")
     "docker_ps": "{docker} ps -a --format '{{{{.Names}}}}|{{{{.Status}}}}|{{{{.Image}}}}|{{{{.Ports}}}}'",
     "wg_dump": "{docker} exec {c} sh -c 'awg show all dump 2>/dev/null || wg show all dump'",
+    # Подписи awg show и конфиг. Приватный ключ разбирается и сразу выбрасывается, в базу не пишется.
+    "awg_meta": "{docker} exec {c} sh -c 'awg show all 2>/dev/null || wg show all; echo " + _AWG_SPLIT + "; "
+                "cat /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wg0.conf /opt/amnezia/wireguard/wg0.conf 2>/dev/null'",
     "clients": "{docker} exec {c} sh -c 'cat /opt/amnezia/{t}/clientsTable 2>/dev/null || "
                "cat /opt/amnezia/*/clientsTable 2>/dev/null'",
     # Только чтение. Активный журнал Amnezia Unbound и не более 96 ротированных файлов,
@@ -865,6 +1047,7 @@ class PollResult:
     dns_coverage_sec: Optional[float] = None
     ports: Optional[list] = None                  # опубликованные порты VPN (None — не удалось прочитать)
     hops: list = field(default_factory=list)      # задержка вход→выход (только при режиме каскада)
+    awg_ifaces: dict = field(default_factory=dict)  # контейнер -> {exposure, note}; без чисел Jc/H и без ключей
 
 
 def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: float,
@@ -928,6 +1111,10 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                 p["container"] = c["name"]
                 p["client"] = names.get(p["pubkey"], p["pubkey"][:8] + "…")
                 res.peers.append(p)
+            rc_m, meta, _err_m = runner.run(READ_ONLY_COMMANDS["awg_meta"].format(
+                docker=srv.docker_cmd, c=shlex.quote(c["name"])))
+            params = awg_params_from_sources(dump, meta if rc_m == 0 else "")
+            res.awg_ifaces[c["name"]] = classify_exposure(c["type"], params)
         res.ports = ports
         dns_c = next((c for c in res.containers if c["type"] == "dns" and c["up"]), None)
         if dns_c:
@@ -1106,6 +1293,12 @@ def process(store: Store, cfg: Config, r: PollResult) -> list:
 
     # --- порты VPN для проверки блокировок (только то, что уже видно в docker ps / wg dump)
     new["ports"] = r.ports if (up_now and r.ports is not None) else prev.get("ports")
+    # Оценка обфускации интерфейса. Числа Jc/H и ключи сюда не входят.
+    if up_now:
+        new["awg_ifaces"] = {k: {"exposure": v.get("exposure"), "note": v.get("note")}
+                             for k, v in (r.awg_ifaces or {}).items()}
+    else:
+        new["awg_ifaces"] = prev.get("awg_ifaces") or {}
 
     store.set_state(state_key, new)
     store.commit()

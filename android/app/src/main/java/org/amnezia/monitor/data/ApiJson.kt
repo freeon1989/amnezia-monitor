@@ -75,6 +75,52 @@ object ApiJson {
                 val eo = e.jsonObject
                 EventRow(ts = eo.dbl("ts") ?: 0.0, kind = eo.str("kind"), message = eo.str("message") ?: "")
             }.orEmpty(),
+            correlation = parseCorrelation(o.obj("correlation")),
+        )
+    }
+
+    private fun parseCorrelation(o: JsonObject?): Correlation? {
+        if (o == null) return null
+        val blocks = o.arr("blocks")?.map { el ->
+            val b = el.jsonObject
+            CorrBlock(ts = b.dbl("ts") ?: 0.0, verdict = b.str("verdict") ?: "", worsened = b.bool("worsened"))
+        }.orEmpty()
+        val clients = o.arr("clients")?.map { el ->
+            val c = el.jsonObject
+            CorrClient(
+                client = c.str("client") ?: "",
+                exposure = c.str("exposure"),
+                marks = c.arr("marks")?.map { m ->
+                    val mo = m.jsonObject
+                    CorrMark(ts = mo.dbl("ts") ?: 0.0, kind = mo.str("kind") ?: "")
+                }.orEmpty(),
+            )
+        }.orEmpty()
+        val matches = o.arr("matches")?.map { el ->
+            val m = el.jsonObject
+            CorrMatch(
+                ts = m.dbl("ts") ?: 0.0,
+                verdict = m.str("verdict") ?: "",
+                prev = m.str("prev"),
+                hits = m.arr("hits")?.map { h ->
+                    val ho = h.jsonObject
+                    CorrHit(
+                        client = ho.str("client") ?: "",
+                        kind = ho.str("kind") ?: "",
+                        ts = ho.dbl("ts") ?: 0.0,
+                        lagSec = ho.dbl("lag_sec") ?: 0.0,
+                        soon = ho.bool("soon"),
+                    )
+                }.orEmpty(),
+            )
+        }.orEmpty()
+        return Correlation(
+            since = o.dbl("since") ?: 0.0,
+            now = o.dbl("now") ?: 0.0,
+            blocks = blocks,
+            clients = clients,
+            matches = matches,
+            note = o.str("note"),
         )
     }
 
@@ -140,6 +186,8 @@ object ApiJson {
         up24h = o.dbl("up_24h") ?: 0.0,
         downTotal = o.dbl("down_total"),
         upTotal = o.dbl("up_total"),
+        exposure = o.str("exposure"),
+        exposureNote = o.str("exposure_note"),
     )
 
     private fun parseDns(o: JsonObject?): DnsInfo {

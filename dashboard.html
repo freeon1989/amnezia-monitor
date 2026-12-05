@@ -168,6 +168,21 @@ tr:last-child td{border-bottom:0}
 .dnsrow{cursor:pointer;border-radius:10px;padding:1px 4px}
 .dnsrow:hover{background:rgba(255,255,255,.04)}
 .dnsrow.sel{background:var(--accent-a)}
+.pill-awg{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:999px;font-size:10px;letter-spacing:.2px;border:1px solid #fbbf2466;color:var(--amber);background:#fbbf2414}
+.pill-awg.ok{border-color:#34d39955;color:var(--green);background:#34d39912}
+.tl{display:flex;flex-direction:column;gap:7px;margin-top:4px}
+.tlrow{display:grid;grid-template-columns:148px 1fr;gap:8px;align-items:center;font-size:12px}
+.tlrow.hot .tllab{color:var(--amber);font-weight:700}
+.tllab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tltrack{position:relative;height:18px;background:var(--track);border-radius:9px}
+.tlmark{position:absolute;top:4px;width:8px;height:10px;border-radius:3px;transform:translateX(-50%)}
+.tlmark.handshake{background:var(--green)}
+.tlmark.connect{background:var(--amber);width:6px}
+.tlmark.dns{background:var(--accent2);height:8px;top:5px;border-radius:50%}
+.tlmark.block{top:0;width:3px;height:18px;border-radius:1px;background:var(--red)}
+.tlmark.block.ok{background:var(--green)}
+.tlmark.block.partial{background:var(--amber)}
+.tlmark.block.unknown,.tlmark.block.unverifiable{background:var(--dim)}
 .dnsfocus{background:var(--accent-a);border:1px solid var(--accent);border-radius:12px;padding:12px;margin:0 0 10px;font-size:13px}
 .who{color:var(--dim);font-size:11px;margin:-2px 0 6px 4px}
 .who span{color:var(--muted)}
@@ -273,7 +288,8 @@ html.noanim .petals{display:none}
 @media (max-height:700px){.stage{min-height:280px}.caption{padding:16px 12px 8px;font-size:11px}.stage-load{bottom:40px;font-size:10px}}
 @media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}}
 @media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}
-  .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}}
+  .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}
+  .tlrow{grid-template-columns:92px 1fr}}
 </style>
 <!--STATIC_DATA-->
 </head>
@@ -306,6 +322,7 @@ html.noanim .petals{display:none}
     <div class="card"><h3><span>Трафик сетевого интерфейса сервера, 24 ч</span><span class="legend"><span><i style="background:var(--down)"></i>исходящий</span><span><i style="background:var(--up)"></i>входящий</span></span></h3><div id="traffic"></div></div>
   </section>
   <section class="card users" id="usersCard"><h3><span>Пользователи</span><span class="legend" id="usum"></span></h3><div class="tablewrap" id="users"></div></section>
+  <section class="card users" id="corrCard"><h3><span>Блокировки и клиенты</span><span class="legend" id="corrleg"></span></h3><div id="corr"></div></section>
   <section class="grid row4">
     <div class="card"><h3><span>Сайты (по DNS-запросам, 24 ч)</span><span class="legend" id="dnsq"></span></h3><div id="dns"></div></div>
     <div class="card"><h3>События</h3><ul class="events" id="events"></ul></div>
@@ -583,7 +600,7 @@ function renderDetail(){
   renderHead(d);
   setStageLoad(c);
   if(d.status==="nodata"){ $("kpis").innerHTML=kpi("Статус","нет данных","дождитесь первого опроса","warn");
-    ["res","traffic","users","dns"].forEach(k=>$(k).innerHTML=`<div class="empty">нет данных</div>`); $("events").innerHTML=""; return; }
+    ["res","traffic","users","dns","corr"].forEach(k=>$(k)&&($(k).innerHTML=`<div class="empty">нет данных</div>`)); $("events").innerHTML=""; return; }
   const visible=d.users.filter(u=>!u.tunnel), up=c.status==="up", online=visible.filter(u=>u.online).length;
   $("kpis").innerHTML =
     kpi("Статус", up?"● работает":"● недоступен", up? `доступность ${c.availability}% за 24 ч` : esc(c.error||"нет ответа"), up?"ok":"bad") +
@@ -611,7 +628,10 @@ function renderDetail(){
       const st = u.online? `<span class="ok">● онлайн</span><div class="sm" style="color:var(--dim);font-size:11px">handshake ${fmtD(u.handshake_age)} назад</div>`
         : `<span style="color:var(--dim)">○ офлайн</span><div style="color:var(--dim);font-size:11px">${u.handshake_age!=null? "был "+fmtD(u.handshake_age)+" назад":"не подключался"}</div>`;
       const pd=(u.down_24h/maxU*100).toFixed(1), pu=(u.up_24h/maxU*100).toFixed(1);
-      return `<tr><td><div class="user"><div class="avatar" style="background:${col}22;color:${col}">${ini}</div><div><div class="nm">${esc(u.client)}</div><div class="sm">${u.via_entry? "через вход «"+esc(u.via_entry)+"»": (u.tunnel? "туннель каскада": esc((u.container||"").replace("amnezia-","")))}${u.endpoint && !u.via_entry? " · "+esc(u.endpoint):""}</div></div></div></td>
+      const exp = u.exposure==="plain" ? `<div class="pill-awg" title="${esc(u.exposure_note||"")}">без обфускации</div>`
+        : u.exposure==="headers" ? `<div class="pill-awg" title="${esc(u.exposure_note||"")}">handshake как WG</div>`
+        : u.exposure==="awg" ? `<div class="pill-awg ok" title="${esc(u.exposure_note||"")}">AWG</div>` : "";
+      return `<tr><td><div class="user"><div class="avatar" style="background:${col}22;color:${col}">${ini}</div><div><div class="nm">${esc(u.client)}</div><div class="sm">${u.via_entry? "через вход «"+esc(u.via_entry)+"»": (u.tunnel? "туннель каскада": esc((u.container||"").replace("amnezia-","")))}${u.endpoint && !u.via_entry? " · "+esc(u.endpoint):""}</div>${exp}</div></div></td>
         <td>${st}</td>
         <td class="rate"><div><span class="d">↓</span> ${fmtR(u.rate_down)}</div><div><span class="u">↑</span> ${fmtR(u.rate_up)}</div></td>
         <td>${spark(u.spark, col)}</td>
@@ -619,6 +639,7 @@ function renderDetail(){
         <td class="rate" style="color:var(--muted)">↓ ${fmtB(u.down_total)}<br>↑ ${fmtB(u.up_total)}</td></tr>`; }).join("")}</tbody></table>`
     : `<div class="empty">Клиентов WireGuard/AmneziaWG не найдено</div>`;
 
+  renderCorr();
   renderDNS();
   $("events").innerHTML = d.events.length? d.events.map(e=>`<li><time>${ddhhmm(e.ts)}</time><span>${esc(e.message.replace(d.name+": ",""))}</span></li>`).join("")
     : `<li class="empty">событий нет</li>`;
@@ -628,6 +649,44 @@ function renderDetail(){
     if((d.users||[]).some(u=>u.via_entry)) blk.parentNode.insertBefore(usersSec, blk);
     else if(row2 && row2.nextSibling !== usersSec) row2.parentNode.insertBefore(usersSec, row2.nextSibling);
   }
+}
+
+const KIND_TITLE = {handshake:"handshake", connect:"подключение", dns:"DNS"};
+function renderCorr(){
+  const box = $("corr"), leg = $("corrleg");
+  if(!box) return;
+  const c = detail.correlation;
+  if(!c){ if(leg) leg.textContent=""; box.innerHTML=`<div class="empty">нет данных</div>`; return; }
+  const span = Math.max(1, (c.now||0) - (c.since||0));
+  const pct = ts => Math.max(0, Math.min(100, ((ts - c.since) / span) * 100));
+  const hot = new Set();
+  (c.matches||[]).forEach(m => (m.hits||[]).forEach(h => { if(h.soon) hot.add(h.client); }));
+  if(leg) leg.textContent = hot.size ? "есть близкие совпадения" : "24 ч";
+  const blocks = c.blocks||[];
+  const blockMarks = blocks.map(b => {
+    const cls = b.worsened ? "block" : "block "+(b.verdict||"unknown");
+    return `<i class="tlmark ${cls}" style="left:${pct(b.ts).toFixed(2)}%" title="${esc(ddhhmm(b.ts)+": "+(VD_TEXT[b.verdict]||b.verdict||""))}"></i>`;
+  }).join("");
+  const rows = [`<div class="tlrow"><span class="tllab">Проверки</span><span class="tltrack">${blockMarks||""}</span></div>`];
+  (c.clients||[]).forEach(u => {
+    const dots = (u.marks||[]).map(m => `<i class="tlmark ${esc(m.kind)}" style="left:${pct(m.ts).toFixed(2)}%" title="${esc(ddhhmm(m.ts)+" · "+(KIND_TITLE[m.kind]||m.kind))}"></i>`).join("");
+    rows.push(`<div class="tlrow${hot.has(u.client)?" hot":""}"><span class="tllab" title="${esc(u.client)}">${esc(u.client)}</span><span class="tltrack">${dots}</span></div>`);
+  });
+  const calls = (c.matches||[]).map(m => {
+    const hits = m.hits||[];
+    if(!hits.length) return `<div>Проверка «${esc(VD_TEXT[m.verdict]||m.verdict)}» в ${ddhhmm(m.ts)}: рядом по времени активных клиентов не видно.</div>`;
+    const bits = hits.map(h => `${esc(h.client)} — ${esc(KIND_TITLE[h.kind]||h.kind)} за ${fmtD(h.lag_sec)} до проверки${h.soon?" (вскоре)":""}`);
+    const head = m.prev ? `Стало «${esc(VD_TEXT[m.verdict]||m.verdict)}» после «${esc(VD_TEXT[m.prev]||m.prev)}»` : `Проверка «${esc(VD_TEXT[m.verdict]||m.verdict)}»`;
+    return `<div><b>${head}</b> · ${ddhhmm(m.ts)}. ${bits.join("; ")}.</div>`;
+  }).join("");
+  const empty = !blocks.length ? `<div class="empty">Проверок блокировок за это окно нет. Они не запускаются сами, пока фоновая проверка выключена: кнопка «Проверить сейчас» в карточке выше.</div>` : "";
+  box.innerHTML = (empty || `<div class="tl">${rows.join("")}</div>`) +
+    (calls ? `<div class="msg" style="border:1px solid var(--accent-b);background:var(--accent-a);margin-top:10px">${calls}</div>` : "") +
+    `<p style="color:var(--dim);font-size:12px;margin:10px 0 0"><span class="tlmark handshake" style="position:static;display:inline-block;transform:none;margin-right:4px"></span>handshake
+      <span class="tlmark connect" style="position:static;display:inline-block;transform:none;margin:0 4px 0 10px"></span>подключение
+      <span class="tlmark dns" style="position:static;display:inline-block;transform:none;margin:0 4px 0 10px"></span>DNS
+      <span class="tlmark block" style="position:static;display:inline-block;transform:none;margin:0 4px 0 10px;height:10px"></span>блокировка
+      <br>${esc(c.note||"")}</p>`;
 }
 
 let dnsBusy = false, dnsAct = null;
@@ -813,7 +872,7 @@ function renderNoServers(){
   const msg = META.settings ? `Серверов пока нет. <button class="btn" onclick="showView('settings')">Добавить сервер</button>`
                             : "Серверов пока нет — добавьте их в servers.yaml.";
   $("kpis").innerHTML = `<div class="card" style="grid-column:1/-1;text-align:center;padding:30px">${msg}</div>`;
-  ["res","traffic","users","dns","blk"].forEach(id=>$(id).innerHTML=`<div class="empty">нет данных</div>`);
+  ["res","traffic","users","dns","blk","corr"].forEach(id=>{ if($(id)) $(id).innerHTML=`<div class="empty">нет данных</div>`; });
   $("events").innerHTML=""; $("foot").textContent=""; $("srvhead").innerHTML="";
 }
 
