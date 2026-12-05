@@ -52,7 +52,7 @@ Image [AmneziaMonitor-macos-v1.2.0.dmg](https://github.com/freeon1989/amnezia-mo
 
 Overview:
 
-![Dashboard overview](docs/screenshots/dashboard-overview.png)
+![All servers tab: obfuscation badges, block timeline, DNS by client, Russian traffic, and the country heroines](docs/screenshots/dashboard-overview.png)
 
 The full server page, an offline server, settings and the Android companion are in [docs/screenshots/](docs/screenshots/) (see the [Russian README](README.md) for captions).
 
