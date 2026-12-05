@@ -373,6 +373,33 @@ class SettingsContext:
             self.on_saved()
         return self.get()
 
+    def ru_watch(self, payload: dict) -> dict:
+        """Снимки conntrack. По умолчанию выключено, включается только этой кнопкой."""
+        raw = read_raw(self.config_path)
+        rw = dict(raw.get("ru_watch") or {})
+        if "enabled" not in (payload or {}):
+            raise SettingsError("укажите enabled: true или false")
+        if not isinstance(payload.get("enabled"), bool):
+            raise SettingsError("ru_watch.enabled: ожидается true/false")
+        rw["enabled"] = payload["enabled"]
+        raw["ru_watch"] = rw
+        write_raw(self.config_path, raw)
+        if self.on_saved:
+            self.on_saved()
+        return {"ok": True, "enabled": bool(rw["enabled"])}
+
+    def ru_list(self, payload: dict) -> dict:
+        """Скачать публичный список сетей RIPE. Только по кнопке, без данных пользователей."""
+        if (payload or {}).get("action") != "download":
+            raise SettingsError("неизвестное действие")
+        import ru_traffic
+        dest = Path(self.data_dir) / "ru-delegated.txt"
+        try:
+            n = ru_traffic.download_ripe(dest)
+        except Exception as e:
+            raise SettingsError("не удалось скачать список RIPE: %s" % type(e).__name__)
+        return {"ok": True, "networks": n}
+
     def appearance(self, payload: dict) -> dict:
         """Оформление панели: анимации и GeoIP. Меняет только раздел appearance в servers.yaml."""
         raw = read_raw(self.config_path)

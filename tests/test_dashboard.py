@@ -491,6 +491,7 @@ class HTTPServerTest(unittest.TestCase):
             base = f"http://127.0.0.1:{port}"
             page = urllib.request.urlopen(base + "/").read().decode()
             self.assertIn("Amnezia Monitor", page)
+            self.assertIn("Российский трафик по клиентам", page)
             self.assertIn('"demo": true', page)
             srv = json.loads(urllib.request.urlopen(base + "/api/servers").read())
             self.assertEqual(len(srv), 4)
@@ -502,6 +503,117 @@ class HTTPServerTest(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+class RuTraffic(unittest.TestCase):
+    SECRET = "HeaderProtectionKeySECRET"
+
+    def test_domains_and_ripe_placeholders(self):
+        import ru_traffic
+        self.assertTrue(ru_traffic.domain_is_ru("www.example.ru"))
+        self.assertTrue(ru_traffic.domain_is_ru("vk.com"))
+        self.assertTrue(ru_traffic.domain_is_ru("sub.yandex.ru"))
+        self.assertFalse(ru_traffic.domain_is_ru("example.com"))
+        self.assertFalse(ru_traffic.domain_is_ru(""))
+        text = "\n".join([
+            "ripencc|RU|ipv4|203.0.113.0|256|20200101|allocated",
+            "ripencc|US|ipv4|198.51.100.0|256|20200101|allocated",
+            "ripencc|RU|ipv4|203.0.113.0|256|20200101|reserved",
+        ])
+        nets = ru_traffic.RuNets(ru_traffic.parse_ripe_delegated(text))
+        self.assertTrue(nets.contains("203.0.113.10"))
+        self.assertFalse(nets.contains("198.51.100.1"))
+        self.assertNotIn(self.SECRET, text)
+
+    def test_flows_skip_private_and_nat(self):
+        text = "\n".join([
+            "ipv4 2 tcp 6 20 src=10.8.1.2 dst=203.0.113.50 sport=1 dport=443 packets=4 bytes=800 src=203.0.113.50 dst=10.8.1.2 sport=443 dport=1",
+            "ipv4 2 tcp 6 20 src=127.0.0.1 dst=203.0.113.50 sport=1 dport=443 packets=1 bytes=1",
+            "ipv4 2 tcp 6 20 src=10.8.1.3 dst=172.17.0.3 sport=1 dport=80 packets=1 bytes=1",
+            "ipv4 2 udp 17 20 src=10.8.1.2 dst=198.51.100.9 sport=9 dport=53 packets=2 bytes=90",
+        ])
+        flows = am.parse_conntrack_flows(text)
+        self.assertEqual([(f["src"], f["dst"], f["dport"]) for f in flows], [
+            ("10.8.1.2", "203.0.113.50", 443),
+            ("10.8.1.2", "198.51.100.9", 53),
+        ])
+        self.assertEqual(flows[0]["bytes"], 800)
+        self.assertNotIn(self.SECRET, json.dumps(flows))
+
+    def test_watch_off_by_default_and_overview(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        self.assertFalse(cfg.ru_watch)
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "amnezia_monitor.db")
+            Path(td, "ru-delegated.txt").write_text(
+                "ripencc|RU|ipv4|203.0.113.0|256|20200101|allocated\n", encoding="utf-8")
+            store = am.Store(db)
+            r = am.PollResult(server="s", ts=NOW, ssh_ok=True, reachable=True, ru_watch=True, ru_flows=[{
+                "client": "Мама", "src": "10.8.1.2", "dst": "203.0.113.50", "dport": 443,
+                "proto": "tcp", "packets": 4, "bytes": 800,
+            }, {
+                "client": "Мама", "src": "10.8.1.2", "dst": "198.51.100.9", "dport": 443,
+                "proto": "tcp", "packets": 1, "bytes": 10,
+            }])
+            am.process(store, cfg, r)
+            row = store.db.execute("SELECT dst, ru FROM ru_flows ORDER BY dst").fetchall()
+            self.assertEqual([(x["dst"], x["ru"]) for x in row], [("198.51.100.9", 0), ("203.0.113.50", 1)])
+            store.db.execute(
+                "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)",
+                (NOW - 20, "s", "Мама", "10.8.1.2", "vk.com", "vk.com", "A"))
+            store.commit()
+            ov = api.api_overview(store, cfg, NOW)
+            self.assertFalse(ov["ru"]["enabled"])
+            self.assertTrue(ov["ru"]["list_ready"])
+            mama = next(c for c in ov["ru"]["clients"] if c["client"] == "Мама")
+            self.assertTrue(mama["suspect"])
+            labels = [t["label"] for t in mama["top"]]
+            self.assertIn("203.0.113.50:443", labels)
+            self.assertIn("vk.com", labels)
+            self.assertIn("ru", {m["kind"] for m in ov["correlation"]["clients"][0]["marks"]})
+            blob = json.dumps(ov)
+            self.assertNotIn(self.SECRET, blob)
+            self.assertNotIn("password", blob)
+            store.db.close()
+
+    def test_collect_reads_conntrack_only_when_enabled(self):
+        class Rec(am.Runner):
+            def __init__(self):
+                self.cmds = []
+
+            def run(self, cmd):
+                self.cmds.append(cmd)
+                if "docker ps" in cmd:
+                    return 0, "amnezia-awg|Up 1 hour|amnezia-awg|", ""
+                if "nf_conntrack" in cmd:
+                    return 0, (
+                        "ipv4 2 tcp 6 20 src=10.8.1.2 dst=203.0.113.50 sport=1 dport=443 "
+                        "packets=3 bytes=30 src=203.0.113.50 dst=10.8.1.2 sport=443 dport=1"
+                    ), ""
+                return 0, "", ""
+
+        off = Rec()
+        srv = am.ServerCfg(name="s", host="203.0.113.10")
+        am.collect(srv, lambda _s: off, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=False)
+        self.assertFalse(any("nf_conntrack" in c for c in off.cmds))
+        on = Rec()
+        res = am.collect(srv, lambda _s: on, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=True)
+        self.assertTrue(any("nf_conntrack" in c for c in on.cmds))
+        self.assertEqual(res.ru_flows[0]["dst"], "203.0.113.50")
+        self.assertNotIn(self.SECRET, json.dumps(res.ru_flows))
+
+    def test_button_writes_flag(self):
+        import app_settings
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "servers.yaml"
+            path.write_text("servers: []\n", encoding="utf-8")
+            ctx = app_settings.SettingsContext(path, token="t", data_dir=td)
+            self.assertNotIn("ru_watch", path.read_text(encoding="utf-8"))
+            ctx.ru_watch({"enabled": True})
+            raw = app_settings.read_raw(path)
+            self.assertTrue(raw["ru_watch"]["enabled"])
+            ctx.ru_watch({"enabled": False})
+            self.assertFalse(app_settings.read_raw(path)["ru_watch"]["enabled"])
 
 
 if __name__ == "__main__":

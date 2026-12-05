@@ -28,6 +28,28 @@ object ApiJson {
         return Health(ok = o.bool("ok") || o.str("app") == "amnezia-monitor", app = o.str("app"))
     }
 
+    /** Короткий текст для главного экрана. Включение — только кнопкой в панели. */
+    fun ruSummary(text: String): String? {
+        val root = (json.parseToJsonElement(text) as? JsonObject) ?: return null
+        val ru = root.obj("ru") ?: return null
+        val enabled = ru.bool("enabled") == true
+        val ready = ru.bool("list_ready") == true
+        val rows = (ru.arr("clients")?.mapNotNull { it as? JsonObject } ?: emptyList())
+            .filter { (it.int("ru_flows") ?: 0) > 0 }
+            .take(5)
+        val lines = rows.map { row ->
+            val who = row.str("client").orEmpty().ifBlank { "без имени" }
+            val n = row.int("ru_flows") ?: 0
+            val share = row.dbl("share")
+            val extra = if (share != null) " · ${share.toInt()}%" else ""
+            "$who — $n$extra"
+        }
+        val head = if (enabled) "Наблюдение включено (только чтение)." else "Наблюдение выключено. Включается кнопкой в панели."
+        val list = if (ready) "" else " Список сетей РФ не загружен: по IP страну не видим."
+        if (!enabled && lines.isEmpty()) return head + list
+        return (listOf(head) + lines).joinToString("\n") + list
+    }
+
     fun parseServers(text: String): List<ServerSummary> {
         val el = json.parseToJsonElement(text)
         if (el is JsonObject) throw apiError(el)

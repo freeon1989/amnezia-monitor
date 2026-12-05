@@ -150,6 +150,21 @@ fun HomeScreen(
                         )
                     }
                 }
+                home.ruNote?.let { note ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Российский трафик по клиентам", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                Text(note, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Кнопки включения и список сетей РФ — в панели на компьютере. Снимки только читают conntrack.",
+                                    color = Muted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
                 items(home.servers, key = { it.localId ?: "dash:${it.name}" }) { server ->
                     ServerCard(server, onClick = { onOpen(server) }, onTrust = { confirm = server })
                 }

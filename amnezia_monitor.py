@@ -88,6 +88,7 @@ class Config:
     animations: bool = True                            # анимации панели (appearance.animations)
     geoip: bool = False                                # страна сервера по IP через ip-api.com (appearance.geoip)
     cascade: object = None                             # cascade.CascadeCfg; по умолчанию выключен
+    ru_watch: bool = False                             # снимки conntrack: только после кнопки, по умолчанию выключено
 
 
 _PORT_ITEM_RE = re.compile(r"^(\d{1,5})(?:/(tcp|udp|tls))?$", re.I)
@@ -239,6 +240,7 @@ def load_config(path: str, allow_empty: bool = False) -> Config:
         animations=bool((raw.get("appearance") or {}).get("animations", True)),
         geoip=bool((raw.get("appearance") or {}).get("geoip", False)),
         cascade=_load_cascade(raw, [s.name for s in servers]),
+        ru_watch=bool((raw.get("ru_watch") or {}).get("enabled", False)),
     )
 
 # ---------------------------------------------------------------------------
@@ -846,6 +848,48 @@ def ip_is_nat(ip: str) -> bool:
 _CT_FIRST = re.compile(r"src=(\S+)\s+dst=\S+\s+sport=\d+\s+dport=(\d+)")
 
 
+def ip_is_private(ip: str) -> bool:
+    """Адрес, который не является публичным назначением: туннель, docker, loopback, link-local."""
+    s = (ip or "").strip().lower()
+    if ip_is_nat(s) or s.startswith("169.254.") or s.startswith("192.168.") or s.startswith("10."):
+        return True
+    if s.startswith("100."):
+        try:
+            second = int(s.split(".")[1])
+        except (ValueError, IndexError):
+            return False
+        return 64 <= second <= 127
+    return False
+
+
+_CT_FLOW = re.compile(r"\b(tcp|udp)\b.*?src=(\S+)\s+dst=(\S+)\s+sport=\d+\s+dport=(\d+)")
+_CT_PB = re.compile(r"packets=(\d+)\s+bytes=(\d+)")
+
+
+def parse_conntrack_flows(text: str, limit: int = 4000) -> list:
+    """Первый кортеж соединения: туннельный src → публичный dst. Секретов в строке нет."""
+    out = []
+    for line in (text or "").splitlines():
+        low = line.lower()
+        if "tcp" not in low and "udp" not in low:
+            continue
+        m = _CT_FLOW.search(line)
+        if not m:
+            continue
+        proto, src, dst, dport = m.group(1).lower(), m.group(2), m.group(3), int(m.group(4))
+        if ip_is_nat(src) or ip_is_private(dst):
+            continue
+        pb = _CT_PB.search(line)
+        out.append({
+            "proto": proto, "src": src, "dst": dst, "dport": dport,
+            "packets": int(pb.group(1)) if pb else 0,
+            "bytes": int(pb.group(2)) if pb else 0,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def parse_conntrack_dns(text: str) -> dict:
     """Первый src у udp/53 в nf_conntrack или `conntrack -L` — IP до SNAT.
 
@@ -948,7 +992,7 @@ READ_ONLY_COMMANDS = {
     "awg_meta": "{docker} exec {c} sh -c 'awg show all 2>/dev/null || wg show all; echo " + _AWG_SPLIT + "; "
                 "cat /opt/amnezia/awg/awg0.conf /opt/amnezia/awg/wg0.conf /opt/amnezia/wireguard/wg0.conf 2>/dev/null'",
     # Только чтение таблицы соединений. Конфиг VPN и правила NAT не меняются.
-    "conntrack": "{docker} exec {c} sh -c 'cat /proc/net/nf_conntrack 2>/dev/null || conntrack -L -p udp --dport 53 2>/dev/null'",
+    "conntrack": "{docker} exec {c} sh -c 'cat /proc/net/nf_conntrack 2>/dev/null || conntrack -L 2>/dev/null'",
     "clients": "{docker} exec {c} sh -c 'cat /opt/amnezia/{t}/clientsTable 2>/dev/null || "
                "cat /opt/amnezia/*/clientsTable 2>/dev/null'",
     # Только чтение. Активный журнал Amnezia Unbound и не более 96 ротированных файлов,
@@ -1090,11 +1134,16 @@ CREATE INDEX IF NOT EXISTS idx_events ON events(ts);
 CREATE TABLE IF NOT EXISTS dns_flows (
   id INTEGER PRIMARY KEY, ts REAL, server TEXT, client TEXT, ip TEXT, flows INTEGER);
 CREATE INDEX IF NOT EXISTS idx_dns_flows ON dns_flows(server, ts);
+CREATE TABLE IF NOT EXISTS ru_flows (
+  id INTEGER PRIMARY KEY, ts REAL, server TEXT, client TEXT, src TEXT, dst TEXT,
+  dport INTEGER, proto TEXT, packets INTEGER, bytes INTEGER, ru INTEGER);
+CREATE INDEX IF NOT EXISTS idx_ru_flows ON ru_flows(server, ts);
 """
 
 
 class Store:
     def __init__(self, path: str):
+        self.path = path
         self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         if path != ":memory:":
@@ -1171,13 +1220,16 @@ class PollResult:
     hops: list = field(default_factory=list)      # задержка вход→выход (только при режиме каскада)
     awg_ifaces: dict = field(default_factory=dict)  # контейнер -> {exposure, note}; без чисел Jc/H и без ключей
     dns_flows: list = field(default_factory=list)  # снимки conntrack: туннельный IP, который сейчас шлёт DNS
+    ru_flows: list = field(default_factory=list)   # публичные назначения из conntrack, только если ru_watch
+    ru_watch: bool = False
+    ru_error: Optional[str] = None
 
 
 def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: float,
             clients_map: dict, online_sec: int,
             probe: Optional[Callable[[ServerCfg], tuple]] = None,
-            hop_targets: Optional[list] = None) -> PollResult:
-    res = PollResult(server=srv.name, ts=now)
+            hop_targets: Optional[list] = None, ru_watch: bool = False) -> PollResult:
+    res = PollResult(server=srv.name, ts=now, ru_watch=bool(ru_watch))
     if probe is None:
         res.tcp_ms = tcp_latency(srv.host, srv.port, srv.timeout)
         res.ping_ms = icmp_ping(srv.host)
@@ -1238,16 +1290,24 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                 docker=srv.docker_cmd, c=shlex.quote(c["name"])))
             params = awg_params_from_sources(dump, meta if rc_m == 0 else "")
             res.awg_ifaces[c["name"]] = classify_exposure(c["type"], params)
-            rc_c, ct, _err_c = runner.run(READ_ONLY_COMMANDS["conntrack"].format(
-                docker=srv.docker_cmd, c=shlex.quote(c["name"])))
-            if rc_c == 0 and ct:
-                known = ip_to_client_map(res.peers)
-                for ip, n in parse_conntrack_dns(ct).items():
-                    res.dns_flows.append({
-                        "client": known.get(ip) or ip,
-                        "ip": ip,
-                        "flows": n,
-                    })
+            if ru_watch:
+                rc_c, ct, _err_c = runner.run(READ_ONLY_COMMANDS["conntrack"].format(
+                    docker=srv.docker_cmd, c=shlex.quote(c["name"])))
+                if rc_c != 0 or not (ct or "").strip():
+                    res.ru_error = ("В контейнере %s нет таблицы conntrack "
+                                    "(/proc/net/nf_conntrack и команда conntrack не ответили). "
+                                    "Пакеты на сервер не ставятся." % c["name"])
+                else:
+                    known = ip_to_client_map(res.peers)
+                    for ip, n in parse_conntrack_dns(ct).items():
+                        res.dns_flows.append({
+                            "client": known.get(ip) or ip,
+                            "ip": ip,
+                            "flows": n,
+                        })
+                    for flow in parse_conntrack_flows(ct):
+                        flow["client"] = known.get(flow["src"]) or flow["src"]
+                        res.ru_flows.append(flow)
         res.ports = ports
         dns_c = next((c for c in res.containers if c["type"] == "dns" and c["up"]), None)
         if dns_c:
@@ -1272,7 +1332,8 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                         info = {"status": "no_log", "entries": [], "coverage_sec": None,
                                 "note": _DNS_NOTES["no_log"]}
             apply_dns_result(res, info)
-            attribute_nat_dns(res.dns, res.dns_flows, now)
+            if ru_watch:
+                attribute_nat_dns(res.dns, res.dns_flows, now)
         if hop_targets and res.ssh_ok:
             import cascade
             res.hops = cascade.collect_hops(runner, hop_targets)
@@ -1424,6 +1485,24 @@ def process(store: Store, cfg: Config, r: PollResult) -> list:
             store.db.execute(
                 "INSERT INTO dns_flows(ts, server, client, ip, flows) VALUES (?,?,?,?,?)",
                 (r.ts, r.server, f.get("client") or "", f.get("ip") or "", int(f.get("flows") or 0)))
+        if r.ru_watch:
+            import ru_traffic
+            list_path = None
+            if store.path and store.path != ":memory:":
+                list_path = str(Path(store.path).parent / "ru-delegated.txt")
+            nets = ru_traffic.load_ripe(list_path)
+            store.db.execute("DELETE FROM ru_flows WHERE server=? AND ts < ?", (r.server, cutoff))
+            for flow in r.ru_flows or []:
+                ru = int(nets.contains(flow.get("dst") or ""))
+                store.db.execute(
+                    "INSERT INTO ru_flows(ts, server, client, src, dst, dport, proto, packets, bytes, ru) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (r.ts, r.server, flow.get("client") or "", flow.get("src") or "", flow.get("dst") or "",
+                     int(flow.get("dport") or 0), flow.get("proto") or "", int(flow.get("packets") or 0),
+                     int(flow.get("bytes") or 0), ru))
+            new["ru_error"] = r.ru_error
+        else:
+            new["ru_error"] = None
     else:
         new["dns_status"] = prev.get("dns_status", "no_container")
         new["dns_note"] = prev.get("dns_note")
@@ -1541,9 +1620,10 @@ def do_check(cfg: Config, store: Store, notifier: Notifier, runner_factory=None,
     import cascade
     hop_map = cascade.hop_targets(getattr(cfg, "cascade", None), cfg.servers)
     with ThreadPoolExecutor(max_workers=min(8, len(cfg.servers))) as pool:   # серверы опрашиваются параллельно
+        ru_on = bool(getattr(cfg, "ru_watch", False))
         results = list(pool.map(lambda s: collect(s, runner_factory, ts, cfg.clients,
                                                   cfg.handshake_online_sec, probe,
-                                                  hop_map.get(s.name)), cfg.servers))
+                                                  hop_map.get(s.name), ru_on), cfg.servers))
     for srv, r in zip(cfg.servers, results):
         log.info("%s: ssh_ok=%s peers=%d/%d err=%s", srv.safe(), r.ssh_ok,
                  sum(p["online"] for p in r.peers), len(r.peers), r.error)

@@ -47,6 +47,7 @@ data class HomeUi(
     val updatedAt: Long? = null,
     val hasEndpoint: Boolean = false,
     val endpointLabel: String = "",
+    val ruNote: String? = null,
 )
 
 data class DetailUi(
@@ -447,6 +448,15 @@ class MonitorViewModel(
                 if (keysChanged) store.writeHostKeys(keys)
                 withContext(Dispatchers.IO) { history.save() }
             }
+            val ruNote = if (ep != null && dashError == null) {
+                try {
+                    withContext(Dispatchers.IO) { ApiJson.ruSummary(api.overview(ep)) }
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
             home = home.copy(
                 servers = withThemes(dash + localRows, cur),
                 error = dashError,
@@ -454,6 +464,7 @@ class MonitorViewModel(
                 loading = false,
                 refreshing = false,
                 hasEndpoint = true,
+                ruNote = ruNote,
             )
             val localId = openLocal
             if (localId != null) {

@@ -530,6 +530,20 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
     for client, stamps in dns_by.items():
         for ts, _n in _bursts(stamps):
             activity.append({"client": client, "ts": float(ts), "kind": "dns"})
+    import ru_traffic
+    for q in db.execute(
+            "SELECT client, domain, MAX(ts) last_ts FROM dns WHERE server=? AND ts>=? AND ts<=? "
+            "GROUP BY client, domain", (name, since, now)):
+        if q["client"] and q["last_ts"] and ru_traffic.domain_is_ru(q["domain"] or ""):
+            activity.append({"client": q["client"], "ts": float(q["last_ts"]), "kind": "ru"})
+    try:
+        for row in db.execute(
+                "SELECT client, MAX(ts) last_ts FROM ru_flows WHERE server=? AND ru=1 AND ts>=? AND ts<=? "
+                "AND client!='' GROUP BY client", (name, since, now)):
+            if row["last_ts"]:
+                activity.append({"client": row["client"], "ts": float(row["last_ts"]), "kind": "ru"})
+    except sqlite3.OperationalError:
+        pass
     earlier = db.execute(
         "SELECT ts, verdict FROM block_checks WHERE server=? AND ts<? ORDER BY ts DESC LIMIT 1",
         (name, since)).fetchone()
@@ -663,6 +677,52 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
     for (server, client), stamps in dns_by.items():
         for ts, _n in _bursts(stamps):
             activity.append({"server": server, "client": client, "ts": ts, "kind": "dns"})
+    import ru_traffic
+    ru_clients = {}
+    ru_errors = []
+    for name in names:
+        err = (store.get_state(f"srv:{name}", {}) or {}).get("ru_error")
+        if err:
+            ru_errors.append({"server": name, "error": err})
+    try:
+        flow_rows = list(db.execute(
+            "SELECT server, client, dst, dport, SUM(bytes) b, COUNT(*) n, MAX(ts) last_ts, SUM(ru) ru_n "
+            "FROM ru_flows WHERE ts>=? AND ts<=? GROUP BY server, client, dst, dport", (since, now)))
+    except sqlite3.OperationalError:
+        flow_rows = []
+    for row in flow_rows:
+        key = (row["server"], row["client"] or "")
+        slot = ru_clients.setdefault(key, {"flows": 0, "ru_flows": 0, "bytes": 0, "ru_bytes": 0,
+                                           "last_ts": None, "top": {}})
+        n = int(row["n"] or 0)
+        slot["flows"] += n
+        last = row["last_ts"]
+        if last is not None and (slot["last_ts"] is None or last > slot["last_ts"]):
+            slot["last_ts"] = last
+        if int(row["ru_n"] or 0):
+            slot["ru_flows"] += n
+            slot["ru_bytes"] += int(row["b"] or 0)
+            label = "%s:%s" % (row["dst"], row["dport"])
+            top = slot["top"].setdefault(label, {"n": 0, "last_ts": None, "kind": "net"})
+            top["n"] += n
+            if last is not None and (top["last_ts"] is None or last > top["last_ts"]):
+                top["last_ts"] = last
+            if row["client"] and last:
+                activity.append({"server": row["server"], "client": row["client"], "ts": float(last), "kind": "ru"})
+    for (server, client), slot in per.items():
+        for domain, info in slot["domains"].items():
+            if not ru_traffic.domain_is_ru(domain):
+                continue
+            key = (server, client)
+            bucket = ru_clients.setdefault(key, {"flows": 0, "ru_flows": 0, "bytes": 0, "ru_bytes": 0,
+                                                 "last_ts": info["last_ts"], "top": {}})
+            top = bucket["top"].setdefault(domain, {"n": 0, "last_ts": None, "kind": "dns"})
+            top["n"] += info["n"]
+            if info["last_ts"] and (top["last_ts"] is None or info["last_ts"] > top["last_ts"]):
+                top["last_ts"] = info["last_ts"]
+            bucket["ru_flows"] += info["n"]
+            if info["last_ts"] and client:
+                activity.append({"server": server, "client": client, "ts": float(info["last_ts"]), "kind": "ru"})
     for b in db.execute(
             "SELECT ts, server, verdict FROM block_checks WHERE ts>=? AND ts<=? ORDER BY server, ts",
             (since, now)):
@@ -701,6 +761,22 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
                  "SELECT server, client, SUM(flows) n, MAX(ts) last_ts FROM dns_flows "
                  "WHERE ts>=? GROUP BY server, client ORDER BY n DESC LIMIT 20", (since,))]
     nat_warn = nat_q > 0 and nat_q * 2 >= (nat_q + tunnel_q)
+    ru_list = ru_traffic.load_ripe(
+        (str(__import__("pathlib").Path(store.path).parent / "ru-delegated.txt")
+         if getattr(store, "path", None) and store.path != ":memory:" else None))
+    ru_out = []
+    for (server, client), slot in ru_clients.items():
+        top = [{"label": k, "n": v["n"], "last_ts": v["last_ts"], "kind": v["kind"]}
+               for k, v in slot["top"].items()]
+        top.sort(key=lambda x: -x["n"])
+        total = slot["flows"] or slot["ru_flows"] or 1
+        ru_out.append({
+            "server": server, "client": client, "flows": slot["flows"], "ru_flows": slot["ru_flows"],
+            "ru_bytes": slot["ru_bytes"], "last_ts": slot["last_ts"],
+            "share": round(100.0 * slot["ru_flows"] / total, 1) if slot["flows"] else None,
+            "top": top[:5], "suspect": slot["ru_flows"] > 0,
+        })
+    ru_out.sort(key=lambda c: (-c["ru_flows"], c["client"]))
     return {
         "now": now, "since": since,
         "servers": servers,
@@ -713,6 +789,14 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
             "nat_note": NAT_NOTE if nat_warn else None,
             "conntrack": flows,
             "clients": clients[:40],
+        },
+        "ru": {
+            "enabled": bool(getattr(cfg, "ru_watch", False)),
+            "list_ready": bool(ru_list.nets),
+            "list_networks": len(ru_list.nets),
+            "note": ru_traffic.HINT,
+            "errors": ru_errors,
+            "clients": ru_out[:30],
         },
     }
 

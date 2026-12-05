@@ -21,6 +21,8 @@ class MonitorApi(
 
     fun servers(ep: Endpoint): List<ServerSummary> = ApiJson.parseServers(get(ep, "/api/servers"))
 
+    fun overview(ep: Endpoint): String = get(ep, "/api/overview")
+
     fun server(ep: Endpoint, name: String, hours: Int): ServerDetail {
         val q = URLEncoder.encode(name, Charsets.UTF_8.name())
         val h = hours.coerceIn(1, 168)
