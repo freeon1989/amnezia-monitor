@@ -71,6 +71,26 @@ html.noanim .globe-rings .arc{transition:none!important}
 .hero{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;z-index:3;
   transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 16px var(--accent-b))}
 .hero.on{opacity:1}
+/* Вкладка «Все серверы»: несколько героинь веером из тех же файлов */
+.cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none}
+.stage.cast-on .cast{display:block}
+.stage.cast-on .hero{opacity:0;animation:none}
+.cast-hero{position:absolute;bottom:0;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;
+  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 14px var(--accent-b))}
+.cast-hero.on{opacity:1}
+.cast-hero:nth-child(2){animation-delay:.7s}
+.cast-hero:nth-child(3){animation-delay:1.4s}
+.cast-hero:nth-child(4){animation-delay:2.1s}
+.cast[data-n="1"] .cast-hero:nth-child(1){left:12%;width:76%;height:100%;z-index:3}
+.cast[data-n="2"] .cast-hero:nth-child(1){left:0;width:56%;height:94%;z-index:2}
+.cast[data-n="2"] .cast-hero:nth-child(2){right:0;width:58%;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(1){left:-4%;width:44%;height:88%;z-index:1}
+.cast[data-n="3"] .cast-hero:nth-child(2){left:28%;width:48%;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(3){right:-4%;width:44%;height:90%;z-index:2}
+.cast[data-n="4"] .cast-hero:nth-child(1){left:-8%;width:38%;height:84%;z-index:1}
+.cast[data-n="4"] .cast-hero:nth-child(2){left:14%;width:40%;height:96%;z-index:3}
+.cast[data-n="4"] .cast-hero:nth-child(3){left:40%;width:40%;height:100%;z-index:4}
+.cast[data-n="4"] .cast-hero:nth-child(4){right:-8%;width:38%;height:88%;z-index:2}
 
 .stage-flag{position:absolute;right:16px;top:16px;width:68px;height:51px;border-radius:9px;object-fit:cover;z-index:4;opacity:0;transition:opacity .7s;
   box-shadow:0 0 0 1px rgba(255,255,255,.25),0 0 22px var(--glow)}
@@ -354,6 +374,7 @@ html.noanim .petals{display:none}
   </div>
   <img class="stage-flag" id="stFlag" alt="">
   <img class="hero" id="heroA" alt=""><img class="hero" id="heroB" alt="">
+  <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
   <div class="stage-load" id="stageLoad"></div>
   <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
 </aside>
@@ -388,40 +409,102 @@ const lvl = (v, w, b) => v==null? "" : v>=b? "bad" : v>=w? "warn" : "ok";
 const DEFAULT_THEME = {key:"default", country:"", country_name:"", source:"none", flag:null,
   heroine:"/theme/heroines/heroine_default.webp", background:"/theme/backgrounds/bg_default.webp", accent:"#a855f7", accent2:"#22d3ee", glow:"rgba(168,85,247,.55)"};
 const SRC_TEXT = {manual:"выбрана вручную", name:"по названию", geoip:"по IP (GeoIP)"};
-let curTheme = null, heroTurn = 0, bgTurn = 0, gfTurn = 0, flagTimer = null;
+let curTheme = null, heroTurn = 0, bgTurn = 0, gfTurn = 0, flagTimer = null, castTimer = null, bgCycle = [], bgIndex = 0;
 function rgba(hex, a){ const m=/^#?([0-9a-f]{6})$/i.exec(hex||""); if(!m) return `rgba(168,85,247,${a})`;
   const n=parseInt(m[1],16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
 function themeOf(name){ const s=servers.find(x=>x.name===name); return (s && s.theme) || DEFAULT_THEME; }
 function flagImg(t, cls){ return t && t.flag ? `<img class="${cls||""}" src="${esc(t.flag)}" alt="${esc(t.country_name||"")}" onerror="this.style.visibility='hidden'">`
   : `<span class="${cls||""} ph">🌐</span>`; }
-function applyTheme(t){
-  t = t || DEFAULT_THEME;
-  const sig = t.key+"|"+(t.flag||"")+"|"+t.accent;
-  if(curTheme===sig) return; curTheme = sig;
+function paintChrome(t){
   const r = document.documentElement.style;
   r.setProperty("--accent", t.accent); r.setProperty("--accent2", t.accent2); r.setProperty("--glow", t.glow);
   r.setProperty("--accent-a", rgba(t.accent,.22)); r.setProperty("--accent-b", rgba(t.accent,.45));
+  const bgs=[$("bgA"),$("bgB")], bn=bgs[bgTurn^1], bp=bgs[bgTurn], bgUrl=t.background||"/theme/backgrounds/bg_"+t.key+".webp";
+  const showBg=()=>{ bn.classList.add("on"); bp.classList.remove("on"); bgTurn^=1; };
+  if(bn.getAttribute("src")===bgUrl && bn.complete) showBg();
+  else { bn.onload=showBg; bn.onerror=()=>{}; bn.src=bgUrl; }
+}
+function paintGlobeFlag(t){
+  const gfs=[$("gfA"),$("gfB")], gn=gfs[gfTurn^1], gp=gfs[gfTurn];
+  if(!t || !t.flag){ gp.classList.remove("on"); gn.classList.remove("on"); return; }
+  const showF=()=>{ gn.classList.add("on"); gp.classList.remove("on"); gfTurn^=1; };
+  if(gn.getAttribute("src")===t.flag && gn.complete) showF();
+  else { gn.onload=showF; gn.onerror=()=>gn.classList.remove("on"); gn.src=t.flag; }
+}
+function stageThemes(){
+  const out=[], seen=new Set();
+  for(const s of servers){
+    const t = s.theme || DEFAULT_THEME;
+    const src = t.heroine || DEFAULT_THEME.heroine;
+    if(seen.has(src)) continue;
+    seen.add(src); out.push(t);
+    if(out.length>=4) break;
+  }
+  const real = out.filter(t => t.key && t.key!=="default");
+  return (real.length? real : out).slice(0,4);
+}
+function clearStageLoad(){
+  const rc=$("ringCpu"), rm=$("ringMem"), lab=$("stageLoad"), g=$("rings");
+  if(rc){ rc.style.strokeDasharray="0 100"; rm.style.strokeDasharray="0 100"; }
+  if(lab) lab.textContent="";
+  if(g) g.classList.remove("down");
+}
+function armCastCycle(){
+  if(castTimer) return;
+  if(current!==ALL || bgCycle.length<2) return;
+  if(document.documentElement.classList.contains("noanim")) return;
+  castTimer=setInterval(()=>{
+    if(current!==ALL || document.documentElement.classList.contains("noanim") || bgCycle.length<2) return;
+    bgIndex=(bgIndex+1)%bgCycle.length;
+    paintChrome(bgCycle[bgIndex]);
+    paintGlobeFlag(bgCycle[bgIndex]);
+  }, 9000);
+}
+function applyCast(themes){
+  themes = (themes && themes.length ? themes : [DEFAULT_THEME]).slice(0,4);
+  const sig = "cast|"+themes.map(t=>t.heroine).join("|");
+  const same = curTheme===sig;
+  curTheme = sig;
+  $("stage").classList.add("cast-on");
+  $("heroA").classList.remove("on"); $("heroB").classList.remove("on");
+  const box=$("cast"); box.dataset.n=String(themes.length);
+  const imgs=[...box.querySelectorAll(".cast-hero")];
+  themes.forEach((t,i)=>{
+    const img=imgs[i];
+    img.hidden=false; img.classList.add("on"); img.alt=t.country_name||"";
+    if(img.getAttribute("src")!==t.heroine) img.src=t.heroine;
+  });
+  for(let i=themes.length;i<imgs.length;i++){ imgs[i].classList.remove("on"); imgs[i].hidden=true; }
+  const names=[...new Set(themes.map(t=>t.country_name).filter(Boolean))];
+  $("capName").textContent="Все серверы";
+  $("capSub").textContent=names.length? names.join(" · ") : "neon latex";
+  $("stFlag").classList.remove("on");
+  clearStageLoad();
+  bgCycle=themes;
+  if(!same){
+    clearInterval(castTimer); castTimer=null; bgIndex=0;
+    paintChrome(themes[0]); paintGlobeFlag(themes[0]);
+  }
+  armCastCycle();
+}
+function applyTheme(t){
+  t = t || DEFAULT_THEME;
+  const sig = t.key+"|"+(t.flag||"")+"|"+t.accent;
+  const stage=$("stage");
+  if(curTheme===sig && stage && !stage.classList.contains("cast-on")) return;
+  curTheme = sig;
+  if(stage) stage.classList.remove("cast-on");
+  clearInterval(castTimer); castTimer=null; bgCycle=[];
+  paintChrome(t);
   // героиня: две картинки, новая проявляется поверх старой (crossfade)
   const imgs=[$("heroA"),$("heroB")], next=imgs[heroTurn^1], prev=imgs[heroTurn];
   const show=()=>{ next.classList.add("on"); prev.classList.remove("on"); heroTurn^=1; };
   if(next.getAttribute("src")===t.heroine && next.complete) show();
   else { next.onload=show; next.onerror=()=>{ prev.classList.remove("on"); }; next.src=t.heroine; }
-  // фон: город страны, тоже crossfade; медленный «Ken Burns» — CSS-анимация (выключается вместе с анимациями)
-  const bgs=[$("bgA"),$("bgB")], bn=bgs[bgTurn^1], bp=bgs[bgTurn], bgUrl=t.background||"/theme/backgrounds/bg_"+t.key+".webp";
-  const showBg=()=>{ bn.classList.add("on"); bp.classList.remove("on"); bgTurn^=1; };
-  if(bn.getAttribute("src")===bgUrl && bn.complete) showBg();
-  else { bn.onload=showBg; bn.onerror=()=>{}; bn.src=bgUrl; }
   const f=$("stFlag"); f.classList.remove("on"); clearTimeout(flagTimer);
   if(t.flag) flagTimer=setTimeout(()=>{ f.onload=()=>f.classList.add("on"); f.src=t.flag; if(f.complete && f.naturalWidth) f.classList.add("on"); }, 350);
   else { f.removeAttribute("src"); }
-  // флаг в круге за героиней: мягкий, с кроссфейдом; без страны — нейтральный круг
-  const gfs=[$("gfA"),$("gfB")], gn=gfs[gfTurn^1], gp=gfs[gfTurn];
-  if(!t.flag){ gp.classList.remove("on"); gn.classList.remove("on"); }
-  else {
-    const showF=()=>{ gn.classList.add("on"); gp.classList.remove("on"); gfTurn^=1; };
-    if(gn.getAttribute("src")===t.flag && gn.complete) showF();
-    else { gn.onload=showF; gn.onerror=()=>gn.classList.remove("on"); gn.src=t.flag; }
-  }
+  paintGlobeFlag(t);
   $("capName").textContent = t.country_name || "Amnezia";
   $("capSub").textContent = t.country_name ? "сервер · "+t.country.toUpperCase() : "neon latex";
 }
@@ -452,6 +535,8 @@ function setStageLoad(c){
 function setAnim(on, persist){
   document.documentElement.classList.toggle("noanim", !on);
   $("animBtn").classList.toggle("on", on); $("animBtn").setAttribute("aria-pressed", on? "true":"false");
+  if(!on){ clearInterval(castTimer); castTimer=null; }
+  else if(current===ALL) armCastCycle();
   if(persist && META.settings && !STATIC){
     api("POST","/api/appearance",{animations:on}).then(j=>{ if(S){ S.appearance=j.appearance; if(view==="settings") renderSettings(); } }).catch(()=>{});
   }
@@ -479,7 +564,8 @@ async function load(){
     }
     if(current!==ALL && (!current || !servers.find(s=>s.name===current))) current = servers.length? servers[0].name : null;
     renderTabs(); renderHome(); renderCascade();
-    applyTheme(current && current!==ALL ? themeOf(current) : DEFAULT_THEME);
+    if(current===ALL) applyCast(stageThemes());
+    else applyTheme(current ? themeOf(current) : DEFAULT_THEME);
     const body = $("srvBody");
     if(current===ALL){ if(body) body.hidden = true; }
     else if(!servers.length){ if(body) body.hidden = false; renderNoServers(); }
@@ -501,7 +587,7 @@ function tick(){
 function select(name){
   if(name===current) return;
   current=name; rememberTab(name); dnsUser=null; dnsMode="client"; dnsSort="n"; dnsFilter=""; dnsPick=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
-  applyTheme(name===ALL ? DEFAULT_THEME : themeOf(name)); renderTabs();
+  if(name!==ALL) applyTheme(themeOf(name)); renderTabs();
   const body=$("srvBody"); if(body) body.classList.add("out");
   load().finally(()=>{ if(body) body.classList.remove("out"); });
 }
