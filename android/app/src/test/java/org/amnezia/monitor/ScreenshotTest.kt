@@ -22,7 +22,10 @@ import org.amnezia.monitor.ui.NeonBackground
 
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runner.Runner
+import org.junit.runner.notification.RunNotifier
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -36,7 +39,7 @@ import java.time.Duration
  * Анимации выключены: бесконечные анимации (лепестки, Ken Burns) не дают Robolectric «успокоиться».
  * Запуск: ./gradlew testDebugUnitTest -Pshots=1 --tests ScreenshotTest → android/build/shots
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(ShotsRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w400dp-h860dp-xhdpi")
 class ScreenshotTest {
@@ -173,5 +176,23 @@ class ScreenshotTest {
         shoot("android_detail_down", false, t) {
             DetailScreen(down.name, DetailUi(detail = dd), {}, {}, {}, theme = t, servers = servers, isCurrent = { it.name == down.name })
         }
+    }
+}
+
+/** Robolectric качает android-all только когда снимки включены (`-Pshots=1`). */
+class ShotsRunner(private val klass: Class<*>) : Runner() {
+    private val delegate: Runner? =
+        if (System.getProperty("amnezia.shots").orEmpty().isNotEmpty()) RobolectricTestRunner(klass) else null
+
+    override fun getDescription(): Description =
+        delegate?.description ?: Description.createSuiteDescription(klass)
+
+    override fun run(notifier: RunNotifier) {
+        val real = delegate
+        if (real == null) {
+            notifier.fireTestIgnored(Description.createTestDescription(klass, "shots"))
+            return
+        }
+        real.run(notifier)
     }
 }
