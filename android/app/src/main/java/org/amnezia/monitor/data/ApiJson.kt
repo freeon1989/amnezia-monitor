@@ -28,6 +28,28 @@ object ApiJson {
         return Health(ok = o.bool("ok") || o.str("app") == "amnezia-monitor", app = o.str("app"))
     }
 
+    /** Короткий текст для главного экрана. Включение — только кнопкой в панели. */
+    fun ruSummary(text: String): String? {
+        val root = (json.parseToJsonElement(text) as? JsonObject) ?: return null
+        val ru = root.obj("ru") ?: return null
+        val enabled = ru.bool("enabled") == true
+        val ready = ru.bool("list_ready") == true
+        val rows = (ru.arr("clients")?.mapNotNull { it as? JsonObject } ?: emptyList())
+            .filter { (it.int("ru_flows") ?: 0) > 0 }
+            .take(5)
+        val lines = rows.map { row ->
+            val who = row.str("client").orEmpty().ifBlank { "без имени" }
+            val n = row.int("ru_flows") ?: 0
+            val share = row.dbl("share")
+            val extra = if (share != null) " · ${share.toInt()}%" else ""
+            "$who — $n$extra"
+        }
+        val head = if (enabled) "Наблюдение включено (только чтение)." else "Наблюдение выключено. Включается кнопкой в панели."
+        val list = if (ready) "" else " Список сетей РФ не загружен: по IP страну не видим."
+        if (!enabled && lines.isEmpty()) return head + list
+        return (listOf(head) + lines).joinToString("\n") + list
+    }
+
     fun parseServers(text: String): List<ServerSummary> {
         val el = json.parseToJsonElement(text)
         if (el is JsonObject) throw apiError(el)
@@ -75,6 +97,52 @@ object ApiJson {
                 val eo = e.jsonObject
                 EventRow(ts = eo.dbl("ts") ?: 0.0, kind = eo.str("kind"), message = eo.str("message") ?: "")
             }.orEmpty(),
+            correlation = parseCorrelation(o.obj("correlation")),
+        )
+    }
+
+    private fun parseCorrelation(o: JsonObject?): Correlation? {
+        if (o == null) return null
+        val blocks = o.arr("blocks")?.map { el ->
+            val b = el.jsonObject
+            CorrBlock(ts = b.dbl("ts") ?: 0.0, verdict = b.str("verdict") ?: "", worsened = b.bool("worsened"))
+        }.orEmpty()
+        val clients = o.arr("clients")?.map { el ->
+            val c = el.jsonObject
+            CorrClient(
+                client = c.str("client") ?: "",
+                exposure = c.str("exposure"),
+                marks = c.arr("marks")?.map { m ->
+                    val mo = m.jsonObject
+                    CorrMark(ts = mo.dbl("ts") ?: 0.0, kind = mo.str("kind") ?: "")
+                }.orEmpty(),
+            )
+        }.orEmpty()
+        val matches = o.arr("matches")?.map { el ->
+            val m = el.jsonObject
+            CorrMatch(
+                ts = m.dbl("ts") ?: 0.0,
+                verdict = m.str("verdict") ?: "",
+                prev = m.str("prev"),
+                hits = m.arr("hits")?.map { h ->
+                    val ho = h.jsonObject
+                    CorrHit(
+                        client = ho.str("client") ?: "",
+                        kind = ho.str("kind") ?: "",
+                        ts = ho.dbl("ts") ?: 0.0,
+                        lagSec = ho.dbl("lag_sec") ?: 0.0,
+                        soon = ho.bool("soon"),
+                    )
+                }.orEmpty(),
+            )
+        }.orEmpty()
+        return Correlation(
+            since = o.dbl("since") ?: 0.0,
+            now = o.dbl("now") ?: 0.0,
+            blocks = blocks,
+            clients = clients,
+            matches = matches,
+            note = o.str("note"),
         )
     }
 
@@ -104,6 +172,8 @@ object ApiJson {
         blockTs = o.obj("block")?.dbl("ts"),
         panelCountry = o.obj("theme")?.let { CountryDetect.normalize(it.str("country")) },
         panelCountrySource = o.obj("theme")?.str("source"),
+        exposure = o.str("exposure"),
+        exposureNote = o.str("exposure_note"),
     )
 
     private fun parseCurrent(o: JsonObject) = Current(
@@ -140,6 +210,8 @@ object ApiJson {
         up24h = o.dbl("up_24h") ?: 0.0,
         downTotal = o.dbl("down_total"),
         upTotal = o.dbl("up_total"),
+        exposure = o.str("exposure"),
+        exposureNote = o.str("exposure_note"),
     )
 
     private fun parseDns(o: JsonObject?): DnsInfo {
@@ -153,18 +225,73 @@ object ApiJson {
                 top = uo.arr("top")?.map { siteOf(it) }.orEmpty(),
             )
         }.orEmpty()
+        val clients = o.arr("clients")?.map { clientActivity(it) }.orEmpty()
+        val domains = o.arr("domains")?.map { domainActivity(it) }.orEmpty()
         return DnsInfo(
             status = o.str("status") ?: "nodata",
             note = o.str("note"),
             queries = o.int("queries"),
             top = top,
             perUser = per,
+            clients = clients,
+            domains = domains,
+            unmappedQueries = o.int("unmapped_queries") ?: 0,
+            domainsTotal = o.int("domains_total") ?: domains.size,
+            domainsTruncated = o.bool("domains_truncated"),
         )
     }
 
     private fun siteOf(el: JsonElement): DnsSite {
         val o = el.jsonObject
         return DnsSite(site = o.str("site") ?: "", count = o.int("n") ?: 0)
+    }
+
+    private fun domainRow(el: JsonElement): DnsDomain {
+        val o = el.jsonObject
+        return DnsDomain(
+            domain = o.str("domain") ?: "",
+            site = o.str("site") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+        )
+    }
+
+    private fun whoOf(el: JsonElement): DnsWho {
+        val o = el.jsonObject
+        return DnsWho(
+            client = o.str("client") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            mapped = o.bool("mapped"),
+        )
+    }
+
+    private fun clientActivity(el: JsonElement): DnsClientActivity {
+        val o = el.jsonObject
+        val domains = o.arr("domains")?.map { domainRow(it) }.orEmpty()
+        return DnsClientActivity(
+            client = o.str("client") ?: "",
+            total = o.int("total") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            mapped = o.bool("mapped"),
+            ips = o.strs("ips"),
+            domains = domains,
+            domainsTotal = o.int("domains_total") ?: domains.size,
+            truncated = o.bool("truncated"),
+        )
+    }
+
+    private fun domainActivity(el: JsonElement): DnsDomainActivity {
+        val o = el.jsonObject
+        val who = o.arr("clients")?.map { whoOf(it) }.orEmpty()
+        return DnsDomainActivity(
+            domain = o.str("domain") ?: "",
+            site = o.str("site") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            clients = who,
+            clientsTotal = o.int("clients_total") ?: who.size,
+        )
     }
 }
 
@@ -193,6 +320,14 @@ private fun JsonObject.dbl(key: String): Double? {
 private fun JsonObject.int(key: String): Int? = dbl(key)?.toInt()
 
 private fun JsonObject.bool(key: String): Boolean = prim(key)?.booleanOrNull == true
+
+private fun JsonObject.strs(key: String): List<String> {
+    val arr = this[key] as? JsonArray ?: return emptyList()
+    return arr.mapNotNull { el ->
+        val p = el as? JsonPrimitive ?: return@mapNotNull null
+        if (p is JsonNull || !p.isString) null else p.content
+    }
+}
 
 private fun JsonObject.nums(key: String): List<Double?> {
     val arr = this[key] as? JsonArray ?: return emptyList()

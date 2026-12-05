@@ -79,6 +79,9 @@ data class ServerSummary(
     val panelCountrySource: String? = null,
     /** Итоговое оформление (заполняет MonitorViewModel). */
     val theme: ThemeInfo? = null,
+    /** plain / headers / awg / unknown — оценка интерфейса, не отдельного клиента. */
+    val exposure: String? = null,
+    val exposureNote: String? = null,
 )
 
 data class Current(
@@ -130,11 +133,49 @@ data class UserRow(
     val up24h: Double,
     val downTotal: Double?,
     val upTotal: Double?,
+    val exposure: String? = null,
+    val exposureNote: String? = null,
 )
 
 data class DnsSite(val site: String, val count: Int)
 
 data class DnsUser(val client: String, val total: Int, val top: List<DnsSite>)
+
+/** Один домен клиента: сколько раз резолвили и когда был последний запрос. */
+data class DnsDomain(
+    val domain: String,
+    val site: String,
+    val count: Int,
+    val lastTs: Double?,
+)
+
+/** Кто спрашивал домен — для обратного вида. */
+data class DnsWho(
+    val client: String,
+    val count: Int,
+    val lastTs: Double?,
+    val mapped: Boolean,
+)
+
+data class DnsClientActivity(
+    val client: String,
+    val total: Int,
+    val lastTs: Double?,
+    val mapped: Boolean,
+    val ips: List<String>,
+    val domains: List<DnsDomain>,
+    val domainsTotal: Int,
+    val truncated: Boolean,
+)
+
+data class DnsDomainActivity(
+    val domain: String,
+    val site: String,
+    val count: Int,
+    val lastTs: Double?,
+    val clients: List<DnsWho>,
+    val clientsTotal: Int,
+)
 
 data class DnsInfo(
     val status: String,
@@ -142,9 +183,39 @@ data class DnsInfo(
     val queries: Int?,
     val top: List<DnsSite>,
     val perUser: List<DnsUser>,
+    val clients: List<DnsClientActivity> = emptyList(),
+    val domains: List<DnsDomainActivity> = emptyList(),
+    val unmappedQueries: Int = 0,
+    val domainsTotal: Int = 0,
+    val domainsTruncated: Boolean = false,
 )
 
 data class EventRow(val ts: Double, val kind: String?, val message: String)
+
+data class CorrMark(val ts: Double, val kind: String)
+
+data class CorrClient(val client: String, val exposure: String?, val marks: List<CorrMark>)
+
+data class CorrBlock(val ts: Double, val verdict: String, val worsened: Boolean)
+
+data class CorrHit(
+    val client: String,
+    val kind: String,
+    val ts: Double,
+    val lagSec: Double,
+    val soon: Boolean,
+)
+
+data class CorrMatch(val ts: Double, val verdict: String, val prev: String?, val hits: List<CorrHit>)
+
+data class Correlation(
+    val since: Double,
+    val now: Double,
+    val blocks: List<CorrBlock>,
+    val clients: List<CorrClient>,
+    val matches: List<CorrMatch>,
+    val note: String?,
+)
 
 data class ServerDetail(
     val name: String,
@@ -157,6 +228,7 @@ data class ServerDetail(
     val up24h: Double?,
     val dns: DnsInfo,
     val events: List<EventRow>,
+    val correlation: Correlation? = null,
 )
 
 data class Health(val ok: Boolean, val app: String?)

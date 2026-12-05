@@ -323,6 +323,15 @@ def build_dashboard_demo(store, cfg, now: float, hours: int = 24, step: int = 60
                 am.attach_dns(r, "\n".join(lines))
             elif n == "test2":
                 am.attach_dns(r, "")
+            r.awg_ifaces = {}
+            for c in r.containers:
+                if c["type"] == "wireguard":
+                    r.awg_ifaces[c["name"]] = am.classify_exposure("wireguard", {})
+                elif c["type"] == "awg":
+                    # Плейсхолдеры, не параметры реального сервера. В базу пишется только вердикт.
+                    r.awg_ifaces[c["name"]] = am.classify_exposure("awg", {
+                        "jc": 4, "jmin": 40, "jmax": 70, "s1": 15, "s2": 18,
+                        "h1": "111", "h2": "222", "h3": "333", "h4": "444"})
             am.process(store, cfg, r)
 
 

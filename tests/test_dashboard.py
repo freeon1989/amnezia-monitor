@@ -235,6 +235,12 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(d1["dns"]["status"], "ok")
         self.assertIn("youtube.com", [x["site"] for x in d1["dns"]["top"]])
         self.assertIn("Мама", [u["client"] for u in d1["dns"]["per_user"]])
+        mama = next(c for c in d1["dns"]["clients"] if c["client"] == "Мама")
+        self.assertTrue(mama["mapped"])
+        self.assertGreater(mama["total"], 0)
+        self.assertTrue(mama["domains"])
+        self.assertIsNotNone(mama["domains"][0]["last_ts"])
+        self.assertTrue(any(c["client"] == "Мама" for d in d1["dns"]["domains"] for c in d["clients"]))
         self.assertTrue(any("xray" in e["message"] for e in d1["events"]))
         d2 = api.api_server(store, cfg, "test2", now)
         self.assertEqual(d2["dns"]["status"], "no_log")
@@ -251,6 +257,229 @@ class Aggregation(unittest.TestCase):
         self.assertNotIn("CHANGE_ME", html)            # пароли не утекают в панель
 
 
+class DnsActivity(unittest.TestCase):
+    def test_client_and_reverse_domain(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        now = NOW
+        store.db.execute(
+            "INSERT INTO polls(ts, server, reachable, ssh_ok, peers_online) VALUES (?,?,1,1,1)",
+            (now, "s"))
+        rows = [
+            (now - 100, "s", "Телефон", "10.8.1.2", "www.example.com", "example.com", "A"),
+            (now - 40, "s", "Телефон", "10.8.1.2", "www.example.com", "example.com", "AAAA"),
+            (now - 10, "s", "Телефон", "10.8.1.2", "api.example.com", "example.com", "A"),
+            (now - 20, "s", "Ноутбук", "10.8.1.3", "www.example.com", "example.com", "A"),
+            (now - 5, "s", "10.8.1.9", "10.8.1.9", "news.example.org", "example.org", "A"),
+        ]
+        for r in rows:
+            store.db.execute(
+                "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)", r)
+        store.commit()
+        dns = api.api_server(store, cfg, "s", now)["dns"]
+        self.assertEqual(dns["status"], "ok")
+        by = {c["client"]: c for c in dns["clients"]}
+        self.assertEqual(by["Телефон"]["total"], 3)
+        self.assertTrue(by["Телефон"]["mapped"])
+        self.assertEqual(by["Телефон"]["ips"], ["10.8.1.2"])
+        phone = {x["domain"]: x for x in by["Телефон"]["domains"]}
+        self.assertEqual(phone["www.example.com"]["n"], 2)
+        self.assertEqual(phone["www.example.com"]["last_ts"], now - 40)
+        self.assertEqual(phone["www.example.com"]["site"], "example.com")
+        self.assertFalse(by["10.8.1.9"]["mapped"])
+        self.assertEqual(dns["unmapped_queries"], 1)
+        rev = {x["domain"]: x for x in dns["domains"]}
+        who = {c["client"]: c["n"] for c in rev["www.example.com"]["clients"]}
+        self.assertEqual(who, {"Телефон": 2, "Ноутбук": 1})
+        self.assertEqual(rev["www.example.com"]["last_ts"], now - 20)
+        self.assertTrue(any(x["site"] == "example.com" for x in dns["top"]))
+        self.assertIn("Телефон", [u["client"] for u in dns["per_user"]])
+        self.assertFalse(api.client_name_mapped("10.8.1.9"))
+        self.assertFalse(api.client_name_mapped("fd00::2"))
+        self.assertTrue(api.client_name_mapped("Телефон"))
+
+    def test_long_list_keeps_frequent_and_recent(self):
+        groups = []
+        for i in range(150):
+            groups.append({
+                "client": "А", "ip": "10.8.1.2", "domain": "d%d.example.com" % i,
+                "site": "example.com", "n": 150 - i, "last_ts": 1_000_000 + i,
+            })
+        old_client, old_dom = api.DNS_DOMAINS_PER_CLIENT, api.DNS_DOMAIN_CAP
+        api.DNS_DOMAINS_PER_CLIENT = 10
+        api.DNS_DOMAIN_CAP = 10
+        try:
+            act = api.dns_activity_from_groups(groups)
+        finally:
+            api.DNS_DOMAINS_PER_CLIENT = old_client
+            api.DNS_DOMAIN_CAP = old_dom
+        c = act["clients"][0]
+        self.assertTrue(c["truncated"])
+        self.assertEqual(c["domains_total"], 150)
+        self.assertEqual(len(c["domains"]), 10)
+        domains = {d["domain"] for d in c["domains"]}
+        self.assertIn("d0.example.com", domains)       # самый частый
+        self.assertIn("d149.example.com", domains)     # самый свежий
+        self.assertTrue(act["domains_truncated"])
+        self.assertEqual(act["domains_total"], 150)
+        rev = {d["domain"] for d in act["domains"]}
+        self.assertEqual(len(rev), 10)
+        self.assertIn("d0.example.com", rev)
+        self.assertIn("d149.example.com", rev)
+
+
+class ExposureAndCorrelation(unittest.TestCase):
+    SECRET = "SECRET-KEY-VALUE"
+    HEADER_SECRET = "HEADER-SECRET-VALUE"
+
+    def test_dump_conf_and_show_do_not_keep_secrets(self):
+        old = "awg0\t%s\tPUB\t42000\toff\t4\t40\t70\t0\t0\t1\t2\t3\t4" % self.SECRET
+        new = "awg0\t%s\tPUB\t51820\t7\t50\t80\t15\t18\t0\t0\t111\t222\t333\t444\t(null)\t(null)\t(null)\t(null)\t(null)\t%s\toff\n" % (
+            self.SECRET, self.HEADER_SECRET)
+        for text in (old, new):
+            params = am.parse_awg_dump_params(text)
+            blob = repr(params)
+            self.assertNotIn(self.SECRET, blob)
+            self.assertNotIn(self.HEADER_SECRET, blob)
+        self.assertEqual(am.parse_awg_dump_params(old)["jc"], 4)
+        self.assertEqual(am.parse_awg_dump_params(old)["h1"], "1")
+        self.assertEqual(am.parse_awg_dump_params(new)["h4"], "444")
+        self.assertEqual(am.parse_awg_dump_params(new)["s1"], 15)
+        conf = "[Interface]\nPrivateKey = %s\nJc = 0\nS1 = 0\nS2 = 0\nH1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\n[Peer]\nPresharedKey = %s\n" % (
+            self.SECRET, self.HEADER_SECRET)
+        parsed = am.parse_awg_conf(conf)
+        self.assertNotIn(self.SECRET, repr(parsed))
+        self.assertNotIn(self.HEADER_SECRET, repr(parsed))
+        self.assertEqual(am.classify_exposure("awg", parsed)["exposure"], "plain")
+        show = "interface: awg0\n  private key: %s\n  jc: 4\n  h1: 111-111\n  h2: 222\n  h3: 333\n  h4: 444\n" % self.SECRET
+        shown = am.parse_awg_show(show)
+        self.assertNotIn(self.SECRET, repr(shown))
+        self.assertEqual(am.classify_exposure("awg", shown)["exposure"], "awg")
+        hidden = am.parse_awg_show("interface: awg0\n  public key: PUB\n  listening port: 51820\n")
+        self.assertTrue(hidden.get("_headers_omitted"))
+        self.assertEqual(am.classify_exposure("awg", hidden)["exposure"], "plain")
+        self.assertEqual(am.classify_exposure("awg", {"jc": 4, "s1": 0, "s2": 0, "_headers_omitted": True})["exposure"], "headers")
+        fresh_key = "HEADER-SECRET-PLACEHOLDER"
+        fresh = "\n".join([
+            "[Interface]",
+            "PrivateKey = %s" % self.SECRET,
+            "Jc = 4", "Jmin = 10", "Jmax = 50",
+            "S1 = 12", "S2 = 12", "S3 = 12", "S4 = 12",
+            "H1 = 1", "H2 = 2", "H3 = 3", "H4 = 4",
+            "HeaderProtectionKey = %s" % fresh_key,
+            "RekeyAfterTime = 100-120",
+            "RandomTrailers = on",
+            "DisableCookies = on",
+            "PersistentKeepalive = 25-35",
+        ])
+        parsed_fresh = am.parse_awg_conf(fresh)
+        self.assertNotIn(fresh_key, repr(parsed_fresh))
+        self.assertNotIn(self.SECRET, repr(parsed_fresh))
+        self.assertTrue(parsed_fresh.get("_header_protection"))
+        verdict = am.classify_exposure("awg", parsed_fresh)
+        self.assertEqual(verdict["exposure"], "protected")
+        self.assertNotIn(fresh_key, repr(verdict))
+        self.assertIn("норма", verdict["note"])
+        show_fresh = "interface: awg0\n  header protection key: %s\n  jc: 4\n  s3: 12\n" % fresh_key
+        shown_fresh = am.parse_awg_show(show_fresh)
+        self.assertNotIn(fresh_key, repr(shown_fresh))
+        self.assertEqual(am.classify_exposure("awg", shown_fresh)["exposure"], "protected")
+        self.assertEqual(am.classify_exposure("wireguard", {})["exposure"], "plain")
+        self.assertEqual(am.classify_exposure("awg", {})["exposure"], "unknown")
+        meta = show + am._AWG_SPLIT + "\n" + conf
+        merged = am.awg_params_from_sources("", meta)
+        self.assertNotIn(self.SECRET, repr(merged))
+        self.assertEqual(merged["h1"], "111-111")
+
+    def test_correlation_points_at_recent_client(self):
+        now = NOW
+        blocks = [
+            {"ts": now - 6 * 3600, "verdict": "ok"},
+            {"ts": now - 600, "verdict": "blocked_ru"},
+        ]
+        events = [
+            {"client": "Мама", "ts": now - 600 - 400, "kind": "handshake"},
+            {"client": "Офис", "ts": now - 5 * 3600, "kind": "dns"},
+            {"client": "Чужой", "ts": now - 8 * 3600, "kind": "handshake"},
+        ]
+        corr = api.build_correlation(blocks, events, now - 24 * 3600, now)
+        self.assertEqual(len(corr["matches"]), 1)
+        hits = corr["matches"][0]["hits"]
+        self.assertEqual(hits[0]["client"], "Мама")
+        self.assertTrue(hits[0]["soon"])
+        self.assertIn("Офис", [h["client"] for h in hits])
+        self.assertFalse(next(h["soon"] for h in hits if h["client"] == "Офис"))
+        self.assertNotIn("Чужой", [h["client"] for h in hits])
+        self.assertNotIn("111", corr["note"])
+
+    def test_api_exposes_iface_flag_without_params(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        store.db.execute(
+            "INSERT INTO polls(ts, server, reachable, ssh_ok) VALUES (?,?,1,1)", (NOW, "s"))
+        store.db.execute(
+            "INSERT INTO peers(ts, server, container, pubkey, client, handshake, rx, tx, online) "
+            "VALUES (?,?,?,?,?,?,?,?,1)",
+            (NOW, "s", "amnezia-wireguard", "K=", "Телефон", NOW - 400, 1, 2))
+        store.db.execute(
+            "INSERT INTO block_checks(ts, server, verdict, data) VALUES (?,?,?,?)",
+            (NOW - 6 * 3600, "s", "ok", "{}"))
+        store.db.execute(
+            "INSERT INTO block_checks(ts, server, verdict, data) VALUES (?,?,?,?)",
+            (NOW - 200, "s", "blocked_ru", "{}"))
+        store.set_state("srv:s", {"awg_ifaces": {"amnezia-wireguard": {
+            "exposure": "plain", "note": "Контейнер WireGuard, не AmneziaWG."}}, "dns_status": "no_log"})
+        store.commit()
+        d = api.api_server(store, cfg, "s", NOW)
+        self.assertEqual(d["users"][0]["exposure"], "plain")
+        self.assertNotIn(self.SECRET, json.dumps(d))
+        self.assertEqual(d["correlation"]["matches"][0]["hits"][0]["client"], "Телефон")
+        self.assertTrue(d["correlation"]["matches"][0]["hits"][0]["soon"])
+
+
+class NatAndOverview(unittest.TestCase):
+    def test_conntrack_and_nat_warning(self):
+        text = "\n".join([
+            "ipv4 2 udp 17 20 src=10.8.1.2 dst=172.17.0.3 sport=40000 dport=53 src=172.17.0.3 dst=172.17.0.2 sport=53 dport=40000",
+            "ipv4 2 udp 17 20 src=127.0.0.1 dst=1.1.1.1 sport=1111 dport=53 src=1.1.1.1 dst=127.0.0.1 sport=53 dport=1111",
+            "ipv4 2 tcp 6 20 src=10.8.1.2 dst=172.17.0.3 sport=1 dport=53 src=172.17.0.3 dst=10.8.1.2 sport=53 dport=1",
+        ])
+        got = am.parse_conntrack_dns(text)
+        self.assertEqual(got, {"10.8.1.2": 1})
+        self.assertTrue(am.ip_is_nat("127.0.0.1"))
+        self.assertTrue(am.ip_is_nat("172.17.0.4"))
+        self.assertFalse(am.ip_is_nat("10.8.1.2"))
+        cmd = am.READ_ONLY_COMMANDS["conntrack"].format(docker="docker", c="amnezia-awg")
+        self.assertTrue(am._ALLOWED_RE.match(cmd))
+        self.assertIn("nf_conntrack", cmd)
+        entries = [{"ip": "172.17.0.4", "client": "172.17.0.4", "ts": NOW - 10, "domain": "www.example.com"}]
+        am.attribute_nat_dns(entries, [{"client": "Телефон", "ip": "10.8.1.2", "flows": 1}], NOW)
+        self.assertEqual(entries[0]["client"], "Телефон")
+        loop = [{"ip": "127.0.0.1", "client": "127.0.0.1", "ts": NOW - 5, "domain": "cloudflare.com"}]
+        am.attribute_nat_dns(loop, [{"client": "Телефон", "ip": "10.8.1.2", "flows": 1}], NOW)
+        self.assertEqual(loop[0]["client"], "127.0.0.1")
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        store.db.execute("INSERT INTO polls(ts, server, reachable, ssh_ok) VALUES (?,?,1,1)", (NOW, "s"))
+        store.db.execute(
+            "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)",
+            (NOW - 30, "s", "172.17.0.4", "172.17.0.4", "www.example.com", "example.com", "A"))
+        store.db.execute(
+            "INSERT INTO dns_flows(ts, server, client, ip, flows) VALUES (?,?,?,?,?)",
+            (NOW - 20, "s", "Телефон", "10.8.1.2", 1))
+        store.set_state("srv:s", {"dns_status": "ok", "awg_ifaces": {
+            "amnezia-awg": {"exposure": "plain", "note": "Контейнер без обфускации."}}})
+        store.commit()
+        ov = api.api_overview(store, cfg, NOW)
+        self.assertTrue(ov["dns"]["nat_warn"])
+        self.assertIn("NAT", ov["dns"]["nat_note"])
+        self.assertEqual(ov["dns"]["conntrack"][0]["client"], "Телефон")
+        self.assertEqual(api.api_servers(store, cfg, NOW)[0]["exposure"], "plain")
+        blob = json.dumps(ov)
+        self.assertNotIn("SECRET", blob)
+        self.assertNotIn("10.8.1.2", ov["dns"]["nat_note"])
+
+
 class HTTPServerTest(unittest.TestCase):
     def test_endpoints(self):
         path, cfg, _ = demo_data.demo_store()
@@ -262,6 +491,7 @@ class HTTPServerTest(unittest.TestCase):
             base = f"http://127.0.0.1:{port}"
             page = urllib.request.urlopen(base + "/").read().decode()
             self.assertIn("Amnezia Monitor", page)
+            self.assertIn("Российский трафик по клиентам", page)
             self.assertIn('"demo": true', page)
             srv = json.loads(urllib.request.urlopen(base + "/api/servers").read())
             self.assertEqual(len(srv), 4)
@@ -273,6 +503,117 @@ class HTTPServerTest(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+class RuTraffic(unittest.TestCase):
+    SECRET = "HeaderProtectionKeySECRET"
+
+    def test_domains_and_ripe_placeholders(self):
+        import ru_traffic
+        self.assertTrue(ru_traffic.domain_is_ru("www.example.ru"))
+        self.assertTrue(ru_traffic.domain_is_ru("vk.com"))
+        self.assertTrue(ru_traffic.domain_is_ru("sub.yandex.ru"))
+        self.assertFalse(ru_traffic.domain_is_ru("example.com"))
+        self.assertFalse(ru_traffic.domain_is_ru(""))
+        text = "\n".join([
+            "ripencc|RU|ipv4|203.0.113.0|256|20200101|allocated",
+            "ripencc|US|ipv4|198.51.100.0|256|20200101|allocated",
+            "ripencc|RU|ipv4|203.0.113.0|256|20200101|reserved",
+        ])
+        nets = ru_traffic.RuNets(ru_traffic.parse_ripe_delegated(text))
+        self.assertTrue(nets.contains("203.0.113.10"))
+        self.assertFalse(nets.contains("198.51.100.1"))
+        self.assertNotIn(self.SECRET, text)
+
+    def test_flows_skip_private_and_nat(self):
+        text = "\n".join([
+            "ipv4 2 tcp 6 20 src=10.8.1.2 dst=203.0.113.50 sport=1 dport=443 packets=4 bytes=800 src=203.0.113.50 dst=10.8.1.2 sport=443 dport=1",
+            "ipv4 2 tcp 6 20 src=127.0.0.1 dst=203.0.113.50 sport=1 dport=443 packets=1 bytes=1",
+            "ipv4 2 tcp 6 20 src=10.8.1.3 dst=172.17.0.3 sport=1 dport=80 packets=1 bytes=1",
+            "ipv4 2 udp 17 20 src=10.8.1.2 dst=198.51.100.9 sport=9 dport=53 packets=2 bytes=90",
+        ])
+        flows = am.parse_conntrack_flows(text)
+        self.assertEqual([(f["src"], f["dst"], f["dport"]) for f in flows], [
+            ("10.8.1.2", "203.0.113.50", 443),
+            ("10.8.1.2", "198.51.100.9", 53),
+        ])
+        self.assertEqual(flows[0]["bytes"], 800)
+        self.assertNotIn(self.SECRET, json.dumps(flows))
+
+    def test_watch_off_by_default_and_overview(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        self.assertFalse(cfg.ru_watch)
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / "amnezia_monitor.db")
+            Path(td, "ru-delegated.txt").write_text(
+                "ripencc|RU|ipv4|203.0.113.0|256|20200101|allocated\n", encoding="utf-8")
+            store = am.Store(db)
+            r = am.PollResult(server="s", ts=NOW, ssh_ok=True, reachable=True, ru_watch=True, ru_flows=[{
+                "client": "Мама", "src": "10.8.1.2", "dst": "203.0.113.50", "dport": 443,
+                "proto": "tcp", "packets": 4, "bytes": 800,
+            }, {
+                "client": "Мама", "src": "10.8.1.2", "dst": "198.51.100.9", "dport": 443,
+                "proto": "tcp", "packets": 1, "bytes": 10,
+            }])
+            am.process(store, cfg, r)
+            row = store.db.execute("SELECT dst, ru FROM ru_flows ORDER BY dst").fetchall()
+            self.assertEqual([(x["dst"], x["ru"]) for x in row], [("198.51.100.9", 0), ("203.0.113.50", 1)])
+            store.db.execute(
+                "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)",
+                (NOW - 20, "s", "Мама", "10.8.1.2", "vk.com", "vk.com", "A"))
+            store.commit()
+            ov = api.api_overview(store, cfg, NOW)
+            self.assertFalse(ov["ru"]["enabled"])
+            self.assertTrue(ov["ru"]["list_ready"])
+            mama = next(c for c in ov["ru"]["clients"] if c["client"] == "Мама")
+            self.assertTrue(mama["suspect"])
+            labels = [t["label"] for t in mama["top"]]
+            self.assertIn("203.0.113.50:443", labels)
+            self.assertIn("vk.com", labels)
+            self.assertIn("ru", {m["kind"] for m in ov["correlation"]["clients"][0]["marks"]})
+            blob = json.dumps(ov)
+            self.assertNotIn(self.SECRET, blob)
+            self.assertNotIn("password", blob)
+            store.db.close()
+
+    def test_collect_reads_conntrack_only_when_enabled(self):
+        class Rec(am.Runner):
+            def __init__(self):
+                self.cmds = []
+
+            def run(self, cmd):
+                self.cmds.append(cmd)
+                if "docker ps" in cmd:
+                    return 0, "amnezia-awg|Up 1 hour|amnezia-awg|", ""
+                if "nf_conntrack" in cmd:
+                    return 0, (
+                        "ipv4 2 tcp 6 20 src=10.8.1.2 dst=203.0.113.50 sport=1 dport=443 "
+                        "packets=3 bytes=30 src=203.0.113.50 dst=10.8.1.2 sport=443 dport=1"
+                    ), ""
+                return 0, "", ""
+
+        off = Rec()
+        srv = am.ServerCfg(name="s", host="203.0.113.10")
+        am.collect(srv, lambda _s: off, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=False)
+        self.assertFalse(any("nf_conntrack" in c for c in off.cmds))
+        on = Rec()
+        res = am.collect(srv, lambda _s: on, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=True)
+        self.assertTrue(any("nf_conntrack" in c for c in on.cmds))
+        self.assertEqual(res.ru_flows[0]["dst"], "203.0.113.50")
+        self.assertNotIn(self.SECRET, json.dumps(res.ru_flows))
+
+    def test_button_writes_flag(self):
+        import app_settings
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "servers.yaml"
+            path.write_text("servers: []\n", encoding="utf-8")
+            ctx = app_settings.SettingsContext(path, token="t", data_dir=td)
+            self.assertNotIn("ru_watch", path.read_text(encoding="utf-8"))
+            ctx.ru_watch({"enabled": True})
+            raw = app_settings.read_raw(path)
+            self.assertTrue(raw["ru_watch"]["enabled"])
+            ctx.ru_watch({"enabled": False})
+            self.assertFalse(app_settings.read_raw(path)["ru_watch"]["enabled"])
 
 
 if __name__ == "__main__":

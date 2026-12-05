@@ -33,7 +33,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # Пакет SDK «tools» удалён из sdkmanager, и шаг с ним падает ещё до сборки.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35
       - name: Unit tests and APK
         run: |
           chmod +x gradlew

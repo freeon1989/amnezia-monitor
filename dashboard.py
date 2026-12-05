@@ -159,6 +159,8 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                 try:
                     if u.path == "/api/servers":
                         return self._json(api.api_servers(store, cfg_now))
+                    if u.path == "/api/overview":
+                        return self._json(api.api_overview(store, cfg_now))
                     if u.path == "/api/cascade":
                         return self._json(api.api_cascade(store, cfg_now))
                     if u.path == "/api/blocks":
@@ -183,7 +185,8 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
             u = urlparse(self.path)
             if u.path not in ("/api/settings", "/api/settings/test", "/api/app/quit", "/api/server/dns-log",
                               "/api/settings/trust-hostkey", "/api/blocks/check", "/api/blocks/local",
-                              "/api/appearance", "/api/settings/cascade-import") and u.path not in UPDATE_POSTS:
+                              "/api/appearance", "/api/settings/cascade-import",
+                              "/api/ru-watch", "/api/ru-list") and u.path not in UPDATE_POSTS:
                 return self._json({"error": "not found"}, 404)
             if not self._settings_guard():
                 return
@@ -196,6 +199,10 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                     return self._json(settings.save(payload))
                 if u.path == "/api/appearance":
                     return self._json(settings.appearance(payload))
+                if u.path == "/api/ru-watch":
+                    return self._json(settings.ru_watch(payload))
+                if u.path == "/api/ru-list":
+                    return self._json(settings.ru_list(payload))
                 if u.path == "/api/settings/cascade-import":
                     return self._json(settings.cascade_import(payload))
                 if u.path == "/api/settings/test":

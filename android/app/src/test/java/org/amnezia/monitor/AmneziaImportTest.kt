@@ -114,6 +114,71 @@ class AmneziaImportTest {
         assertFalse(ProcParse.allowed("docker restart amnezia-awg"))
         assertFalse(ProcParse.allowed("docker exec amnezia-awg sh -c 'rm -rf /'"))
         assertNull(ProcParse.safeName("amnezia-awg;rm"))
+        assertTrue(ProcParse.allowed("docker exec amnezia-awg sh -c 'awg show all 2>/dev/null || wg show all'"))
+    }
+
+    @Test
+    fun exposureFlagIgnoresSecrets() {
+        val secret = "SECRET-KEY-VALUE"
+        val old = "awg0\t$secret\tPUB\t42000\toff\t0\t0\t0\t0\t0\t1\t2\t3\t4"
+        val plain = ProcParse.exposure("awg", old, "")
+        assertEquals("plain", plain.first)
+        assertFalse(plain.second.contains(secret))
+        val custom = "interface: awg0\n  private key: $secret\n  jc: 4\n  h1: 111-111\n  h2: 222\n  h3: 333\n  h4: 444\n"
+        val awg = ProcParse.exposure("awg", "", custom)
+        assertEquals("awg", awg.first)
+        assertFalse(awg.second.contains(secret))
+        assertFalse(awg.second.contains("111"))
+        val wg = ProcParse.exposure("wireguard", "wg0\t$secret\tPUB\t51820\toff", "")
+        assertEquals("plain", wg.first)
+        val freshKey = "HEADER-SECRET-PLACEHOLDER"
+        val fresh = """
+            [Interface]
+            PrivateKey = $secret
+            Jc = 4
+            S1 = 12
+            S3 = 12
+            S4 = 12
+            H1 = 1
+            H2 = 2
+            H3 = 3
+            H4 = 4
+            HeaderProtectionKey = $freshKey
+            RandomTrailers = on
+        """.trimIndent()
+        val protected = ProcParse.exposure("awg", "", "\n" + ProcParse.AWG_SPLIT + "\n" + fresh)
+        assertEquals("protected", protected.first)
+        assertFalse(protected.second.contains(freshKey))
+        assertFalse(protected.second.contains(secret))
+        assertTrue(protected.second.contains("норма"))
+    }
+
+    @Test
+    fun dnsActivityMapsPeerNameCountAndLastTime() {
+        val peers = ProcParse.wgPeers(
+            "awg0\tPEERPUBKEY\tpreshared\t198.51.100.9:1000\t10.8.1.2/32\t100\t10\t20\t25\n",
+            nowSec = 120,
+        )
+        val log = """
+            [1800000000] unbound[1:0] info: 10.8.1.2 www.example.com. A IN
+            [1800000100] unbound[1:0] info: 10.8.1.2 www.example.com. AAAA IN
+            [1800000200] unbound[1:0] info: 10.8.1.9 news.example.org. A IN
+            [1800000000] unbound[1:0] info: 10.8.1.2 1.0.8.10.in-addr.arpa. PTR IN
+        """.trimIndent()
+        val dns = ProcParse.dnsTop(log, peers, mapOf("PEERPUBKEY" to "Телефон"))
+        assertEquals("ok", dns.status)
+        assertEquals(3, dns.queries)
+        val phone = dns.clients.first { it.client == "Телефон" }
+        assertTrue(phone.mapped)
+        assertEquals(listOf("10.8.1.2"), phone.ips)
+        assertEquals("www.example.com", phone.domains[0].domain)
+        assertEquals(2, phone.domains[0].count)
+        assertEquals(1800000100.0, phone.domains[0].lastTs!!, 0.01)
+        val unknown = dns.clients.first { it.client == "10.8.1.9" }
+        assertFalse(unknown.mapped)
+        val dom = dns.domains.first { it.domain == "www.example.com" }
+        assertEquals("Телефон", dom.clients[0].client)
+        assertEquals(1, dns.unmappedQueries)
     }
 
     private fun qCompress(data: ByteArray): ByteArray {

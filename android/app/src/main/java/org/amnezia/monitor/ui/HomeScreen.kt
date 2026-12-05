@@ -150,6 +150,21 @@ fun HomeScreen(
                         )
                     }
                 }
+                home.ruNote?.let { note ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Российский трафик по клиентам", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                Text(note, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "Кнопки включения и список сетей РФ — в панели на компьютере. Снимки только читают conntrack.",
+                                    color = Muted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
                 items(home.servers, key = { it.localId ?: "dash:${it.name}" }) { server ->
                     ServerCard(server, onClick = { onOpen(server) }, onTrust = { confirm = server })
                 }
@@ -196,6 +211,17 @@ private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -
                 FlagWithDot(theme?.country, server.status)
                 Column(Modifier.weight(1f)) {
                     Text(server.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                    val exp = when (server.exposure) {
+                        "plain" -> "без обфускации" to Amber
+                        "headers" -> "handshake как WG" to Amber
+                        "awg" -> "AWG" to Green
+                        "protected" -> "AWG (защита заголовков)" to Green
+                        "unknown" -> "не прочиталось" to Muted
+                        else -> null
+                    }
+                    if (exp != null) {
+                        Text(exp.first, color = exp.second, style = MaterialTheme.typography.labelSmall)
+                    }
                     if (!theme?.countryName.isNullOrBlank()) {
                         Text(theme!!.countryName, color = Color(theme.accent2).let { if (it == Color.White) Muted else it }, style = MaterialTheme.typography.labelSmall)
                     }

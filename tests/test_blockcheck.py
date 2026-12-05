@@ -419,7 +419,12 @@ class LocalProbes(unittest.TestCase):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
         s.close()
-        self.assertEqual(bc.probe_tcp("127.0.0.1", port, timeout=2)["status"], "refused")
+        status = bc.probe_tcp("127.0.0.1", port, timeout=2)["status"]
+        # Windows на раннере часто молчит до таймаута вместо RST на только что закрытый порт.
+        if sys.platform.startswith("win"):
+            self.assertIn(status, ("refused", "timeout"))
+        else:
+            self.assertEqual(status, "refused")
         self.assertEqual(bc.probe_tcp("127.0.0.1", self.server(lambda c: time.sleep(0.2)))["status"], "ok")
 
     def test_tls_reset_and_alert(self):
