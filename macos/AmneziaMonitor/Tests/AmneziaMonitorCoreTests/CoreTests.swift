@@ -1,4 +1,5 @@
 import CZlibUncompress
+import Darwin
 import Foundation
 import XCTest
 @testable import AmneziaMonitorCore
@@ -259,14 +260,21 @@ final class CoreTests: XCTestCase {
         try proc.run()
         defer { proc.terminate() }
         var port = ""
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(20)
         while Date() < deadline && port.isEmpty {
-            if let text = try? String(contentsOf: portFile, encoding: .utf8) {
-                port = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !proc.isRunning {
+                XCTFail("тестовый сервер завершился до приёма соединений, код \(proc.terminationStatus)")
+                return
             }
-            if port.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+            if let text = try? String(contentsOf: portFile, encoding: .utf8),
+               let value = UInt16(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+               localPortAccepts(value) {
+                port = String(value)
+                break
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertFalse(port.isEmpty)
+        XCTAssertFalse(port.isEmpty, "тестовый сервер не принял соединение")
         let api = MonitorApi()
         let ep = Endpoint(id: "e", baseUrl: "http://127.0.0.1:\(port)", token: "sekret")
         let health = try await api.health(ep)
@@ -292,6 +300,28 @@ final class CoreTests: XCTestCase {
         }
         try? FileManager.default.removeItem(at: portFile)
     }
+}
+
+/// Короткое TCP-подключение к 127.0.0.1. Повторяется, пока тестовый сервер не начнёт слушать.
+private func localPortAccepts(_ port: UInt16) -> Bool {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    if fd < 0 { return false }
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 0, tv_usec: 200_000)
+    _ = withUnsafePointer(to: &timeout) { ptr in
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+    }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let rc = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    return rc == 0
 }
 
 private func qCompress(_ data: Data) -> Data {

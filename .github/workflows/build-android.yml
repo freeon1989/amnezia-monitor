@@ -1,4 +1,5 @@
-# Сборка Android-клиента (debug APK) и unit-тесты. Релиз не публикуется — только артефакты.
+# Сборка Android-клиента и unit-тесты. Релиз не публикуется — только артефакты.
+# Тег v* собирает этот же workflow без фильтра paths: см. build-android-tag.yml.
 name: Build Android app
 
 on:
@@ -6,12 +7,12 @@ on:
     branches:
       - "main"
       - "cursor/**"
-    tags:
-      - "v*"
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
+      - ".github/workflows/build-android-tag.yml"
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: android-${{ github.ref }}
@@ -34,17 +35,78 @@ jobs:
           distribution: temurin
           java-version: "17"
       # Пакет SDK «tools» удалён из sdkmanager, и шаг с ним падает ещё до сборки.
+      # build-tools нужен для apksigner.
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35
-      - name: Unit tests and APK
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+
+      # Ключ только во временном файле вне репозитория. Значения секретов не печатаются.
+      - name: Prepare release keystore
+        id: keystore
+        working-directory: ${{ github.workspace }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          # Проверяем только факт наличия. Значения не печатаем и не подставляем в eval.
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] && \
+             [ -z "${ANDROID_KEY_ALIAS:-}" ] && [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "Секретов подписи нет: соберу debug APK (форк или локальный прогон)."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || \
+             [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "Секреты подписи заданы не полностью. Значения не печатаю." >&2
+            exit 1
+          fi
+          ks="${RUNNER_TEMP}/amnezia-release.p12"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ks"
+          echo "path=$ks" >> "$GITHUB_OUTPUT"
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests and APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+          ./gradlew --no-daemon testDebugUnitTest
           mkdir -p "$GITHUB_WORKSPACE/dist"
+          if [ "${{ steps.keystore.outputs.present }}" = "true" ]; then
+            ./gradlew --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/AmneziaMonitor-android.apk"
+          else
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/AmneziaMonitor-android.apk"
+          fi
           # Стабильные имена файлов: приложение ищет именно их при обновлении с GitHub
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/AmneziaMonitor-android.apk"
-          cd "$GITHUB_WORKSPACE/dist" && sha256sum AmneziaMonitor-android.apk > AmneziaMonitor-android.apk.sha256
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum AmneziaMonitor-android.apk > AmneziaMonitor-android.apk.sha256)
+
+      - name: Verify APK signature
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          signer="$(find "$sdk/build-tools" -type f -name apksigner | sort | tail -n 1)"
+          test -n "$signer"
+          "$signer" verify --print-certs dist/AmneziaMonitor-android.apk
+
+      - name: Delete keystore
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -n "${{ steps.keystore.outputs.path }}" ]; then
+            rm -f "${{ steps.keystore.outputs.path }}"
+          fi
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:

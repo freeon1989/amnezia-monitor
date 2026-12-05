@@ -42,7 +42,7 @@ Settings → Updates. The app checks GitHub Releases and can install a new versi
 
 ### Android
 
-File: [AmneziaMonitor-android.apk](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk) ([.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk.sha256)). The companion app shows data from the Windows dashboard on the local network. On the PC, enable local-network access and copy the token from Settings. This is a debug build: allow installs from unknown sources. If Android refuses to install the APK over an older build (a different debug signature), uninstall the old version first.
+File: [AmneziaMonitor-android.apk](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk) ([.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk.sha256)). From v1.7.2 this APK is signed with a stable key. Uninstall the old app once and install 1.7.2: earlier releases were signed with a fresh debug key, so Android refuses to update them in place (“App not installed”). After 1.7.2, updates install over the existing app. The companion app shows data from the Windows dashboard on the local network. On the PC, enable local-network access and copy the token from Settings. Allow installs from unknown sources.
 
 ### macOS
 
