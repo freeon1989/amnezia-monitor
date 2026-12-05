@@ -460,7 +460,7 @@ private fun DnsActivity(server: String, dns: DnsInfo) {
     }
     if (mode == "client") {
         if (client != null) {
-            val rows = client.domains.filter { it.matches(query) }.ordered(byTime)
+            val rows = client.domains.filter { it.matches(query) }.orderedDomains(byTime)
             DnsDomainList(rows, picked) { name ->
                 picked = name
                 mode = "domain"
@@ -476,7 +476,7 @@ private fun DnsActivity(server: String, dns: DnsInfo) {
                 Text("Имя пира не найдено: в журнале только этот адрес туннеля.", color = Amber, style = MaterialTheme.typography.labelSmall)
             }
         } else {
-            val rows = dns.domains.filter { it.matches(query) }.ordered(byTime)
+            val rows = dns.domains.filter { it.matches(query) }.orderedActivity(byTime)
                 .map { DnsDomain(it.domain, it.site, it.count, it.lastTs) }
             DnsDomainList(rows, null) { name ->
                 picked = name
@@ -491,7 +491,7 @@ private fun DnsActivity(server: String, dns: DnsInfo) {
             }
         }
     } else {
-        val rows = dns.domains.filter { it.matches(query) }.ordered(byTime)
+        val rows = dns.domains.filter { it.matches(query) }.orderedActivity(byTime)
         val focus = picked?.let { name -> dns.domains.firstOrNull { it.domain == name } ?: domainFromClients(dns, name) }
         if (focus != null) DnsWhoCard(focus, byTime)
         if (rows.isEmpty()) {
@@ -626,11 +626,11 @@ private fun DnsDomain.matches(q: String): Boolean =
 private fun DnsDomainActivity.matches(q: String): Boolean =
     q.isBlank() || domain.contains(q, ignoreCase = true) || site.contains(q, ignoreCase = true)
 
-private fun List<DnsDomain>.ordered(byTime: Boolean): List<DnsDomain> =
+private fun List<DnsDomain>.orderedDomains(byTime: Boolean): List<DnsDomain> =
     if (byTime) sortedWith(compareByDescending<DnsDomain> { it.lastTs ?: 0.0 }.thenByDescending { it.count })
     else sortedWith(compareByDescending<DnsDomain> { it.count }.thenByDescending { it.lastTs ?: 0.0 })
 
-private fun List<DnsDomainActivity>.ordered(byTime: Boolean): List<DnsDomainActivity> =
+private fun List<DnsDomainActivity>.orderedActivity(byTime: Boolean): List<DnsDomainActivity> =
     if (byTime) sortedWith(compareByDescending<DnsDomainActivity> { it.lastTs ?: 0.0 }.thenByDescending { it.count })
     else sortedWith(compareByDescending<DnsDomainActivity> { it.count }.thenByDescending { it.lastTs ?: 0.0 })
 
