@@ -58,21 +58,25 @@ jobs:
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/dist"
           APP=build/Build/Products/Release/AmneziaMonitor.app
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "$GITHUB_WORKSPACE/dist/AmneziaMonitor-macos-v1.2.0.zip"
+          VER="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$GITHUB_WORKSPACE/version.py")"
+          test -n "$VER"
+          # Постоянные имена: их же принимает scripts/publish_release.sh
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$GITHUB_WORKSPACE/dist/AmneziaMonitor-macos.zip"
           STAGE=$(mktemp -d)
           cp -R "$APP" "$STAGE/"
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "Amnezia Monitor" -srcfolder "$STAGE" -ov -format UDZO \
-            "$GITHUB_WORKSPACE/dist/AmneziaMonitor-macos-v1.2.0.dmg"
+            "$GITHUB_WORKSPACE/dist/AmneziaMonitor-macos.dmg"
           cd "$GITHUB_WORKSPACE/dist"
-          shasum -a 256 AmneziaMonitor-macos-v1.2.0.zip > AmneziaMonitor-macos-v1.2.0.zip.sha256
-          shasum -a 256 AmneziaMonitor-macos-v1.2.0.dmg > AmneziaMonitor-macos-v1.2.0.dmg.sha256
+          shasum -a 256 AmneziaMonitor-macos.zip > AmneziaMonitor-macos.zip.sha256
+          shasum -a 256 AmneziaMonitor-macos.dmg > AmneziaMonitor-macos.dmg.sha256
+          printf '%s\n' "$VER" > VERSION.txt
           cat ./*.sha256
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: AmneziaMonitor-macos-v1.2.0
+          name: AmneziaMonitor-macos
           path: dist/*
           if-no-files-found: error
           retention-days: 14

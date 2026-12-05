@@ -186,7 +186,8 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
             if u.path not in ("/api/settings", "/api/settings/test", "/api/app/quit", "/api/server/dns-log",
                               "/api/settings/trust-hostkey", "/api/blocks/check", "/api/blocks/local",
                               "/api/appearance", "/api/settings/cascade-import",
-                              "/api/ru-watch", "/api/ru-list") and u.path not in UPDATE_POSTS:
+                              "/api/ru-watch", "/api/ru-list", "/api/ru-install",
+                              "/api/tune/diagnose", "/api/tune/apply") and u.path not in UPDATE_POSTS:
                 return self._json({"error": "not found"}, 404)
             if not self._settings_guard():
                 return
@@ -203,6 +204,12 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                     return self._json(settings.ru_watch(payload))
                 if u.path == "/api/ru-list":
                     return self._json(settings.ru_list(payload))
+                if u.path == "/api/ru-install":
+                    return self._json(settings.ru_install(payload))
+                if u.path == "/api/tune/diagnose":
+                    return self._json(settings.tune_diagnose(payload))
+                if u.path == "/api/tune/apply":
+                    return self._json(settings.tune_apply(payload))
                 if u.path == "/api/settings/cascade-import":
                     return self._json(settings.cascade_import(payload))
                 if u.path == "/api/settings/test":

@@ -150,6 +150,16 @@ fun HomeScreen(
                         )
                     }
                 }
+                if (home.hasEndpoint && home.servers.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Все серверы",
+                            color = TextMain,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
                 home.ruNote?.let { note ->
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
