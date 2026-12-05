@@ -153,18 +153,73 @@ object ApiJson {
                 top = uo.arr("top")?.map { siteOf(it) }.orEmpty(),
             )
         }.orEmpty()
+        val clients = o.arr("clients")?.map { clientActivity(it) }.orEmpty()
+        val domains = o.arr("domains")?.map { domainActivity(it) }.orEmpty()
         return DnsInfo(
             status = o.str("status") ?: "nodata",
             note = o.str("note"),
             queries = o.int("queries"),
             top = top,
             perUser = per,
+            clients = clients,
+            domains = domains,
+            unmappedQueries = o.int("unmapped_queries") ?: 0,
+            domainsTotal = o.int("domains_total") ?: domains.size,
+            domainsTruncated = o.bool("domains_truncated"),
         )
     }
 
     private fun siteOf(el: JsonElement): DnsSite {
         val o = el.jsonObject
         return DnsSite(site = o.str("site") ?: "", count = o.int("n") ?: 0)
+    }
+
+    private fun domainRow(el: JsonElement): DnsDomain {
+        val o = el.jsonObject
+        return DnsDomain(
+            domain = o.str("domain") ?: "",
+            site = o.str("site") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+        )
+    }
+
+    private fun whoOf(el: JsonElement): DnsWho {
+        val o = el.jsonObject
+        return DnsWho(
+            client = o.str("client") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            mapped = o.bool("mapped"),
+        )
+    }
+
+    private fun clientActivity(el: JsonElement): DnsClientActivity {
+        val o = el.jsonObject
+        val domains = o.arr("domains")?.map { domainRow(it) }.orEmpty()
+        return DnsClientActivity(
+            client = o.str("client") ?: "",
+            total = o.int("total") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            mapped = o.bool("mapped"),
+            ips = o.strs("ips"),
+            domains = domains,
+            domainsTotal = o.int("domains_total") ?: domains.size,
+            truncated = o.bool("truncated"),
+        )
+    }
+
+    private fun domainActivity(el: JsonElement): DnsDomainActivity {
+        val o = el.jsonObject
+        val who = o.arr("clients")?.map { whoOf(it) }.orEmpty()
+        return DnsDomainActivity(
+            domain = o.str("domain") ?: "",
+            site = o.str("site") ?: "",
+            count = o.int("n") ?: 0,
+            lastTs = o.dbl("last_ts"),
+            clients = who,
+            clientsTotal = o.int("clients_total") ?: who.size,
+        )
     }
 }
 
@@ -193,6 +248,14 @@ private fun JsonObject.dbl(key: String): Double? {
 private fun JsonObject.int(key: String): Int? = dbl(key)?.toInt()
 
 private fun JsonObject.bool(key: String): Boolean = prim(key)?.booleanOrNull == true
+
+private fun JsonObject.strs(key: String): List<String> {
+    val arr = this[key] as? JsonArray ?: return emptyList()
+    return arr.mapNotNull { el ->
+        val p = el as? JsonPrimitive ?: return@mapNotNull null
+        if (p is JsonNull || !p.isString) null else p.content
+    }
+}
 
 private fun JsonObject.nums(key: String): List<Double?> {
     val arr = this[key] as? JsonArray ?: return emptyList()

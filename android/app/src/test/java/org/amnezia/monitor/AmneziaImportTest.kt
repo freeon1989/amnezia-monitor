@@ -116,6 +116,34 @@ class AmneziaImportTest {
         assertNull(ProcParse.safeName("amnezia-awg;rm"))
     }
 
+    @Test
+    fun dnsActivityMapsPeerNameCountAndLastTime() {
+        val peers = ProcParse.wgPeers(
+            "awg0\tPEERPUBKEY\tpreshared\t198.51.100.9:1000\t10.8.1.2/32\t100\t10\t20\t25\n",
+            nowSec = 120,
+        )
+        val log = """
+            [1800000000] unbound[1:0] info: 10.8.1.2 www.example.com. A IN
+            [1800000100] unbound[1:0] info: 10.8.1.2 www.example.com. AAAA IN
+            [1800000200] unbound[1:0] info: 10.8.1.9 news.example.org. A IN
+            [1800000000] unbound[1:0] info: 10.8.1.2 1.0.8.10.in-addr.arpa. PTR IN
+        """.trimIndent()
+        val dns = ProcParse.dnsTop(log, peers, mapOf("PEERPUBKEY" to "Телефон"))
+        assertEquals("ok", dns.status)
+        assertEquals(3, dns.queries)
+        val phone = dns.clients.first { it.client == "Телефон" }
+        assertTrue(phone.mapped)
+        assertEquals(listOf("10.8.1.2"), phone.ips)
+        assertEquals("www.example.com", phone.domains[0].domain)
+        assertEquals(2, phone.domains[0].count)
+        assertEquals(1800000100.0, phone.domains[0].lastTs!!, 0.01)
+        val unknown = dns.clients.first { it.client == "10.8.1.9" }
+        assertFalse(unknown.mapped)
+        val dom = dns.domains.first { it.domain == "www.example.com" }
+        assertEquals("Телефон", dom.clients[0].client)
+        assertEquals(1, dns.unmappedQueries)
+    }
+
     private fun qCompress(data: ByteArray): ByteArray {
         val def = Deflater(8)
         def.setInput(data)

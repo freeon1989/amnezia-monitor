@@ -225,7 +225,7 @@ object SshProbe {
                 val log = exec(dnsLogCmd(docker, cname))
                 if (log.isNotBlank()) log else exec(dnsDockerLogs(docker, cname))
             }
-            ProcParse.dnsTop(text, peers.map { it.second })
+            ProcParse.dnsTop(text, peers.map { it.second }, names)
         }
         val users = peers.map { (container, p) ->
             val was = prev?.peers?.get(p.pubkey)

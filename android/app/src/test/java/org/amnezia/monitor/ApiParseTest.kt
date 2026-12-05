@@ -76,8 +76,43 @@ class ApiParseTest {
         assertNull(d.users[0].rateDown)
         assertEquals("youtube.com", d.dns.top[0].site)
         assertEquals(2, d.dns.perUser[0].total)
+        assertTrue(d.dns.clients.isEmpty())
+        assertTrue(d.dns.domains.isEmpty())
         assertEquals("подключился", d.events[0].message)
         assertTrue(d.containers[0].up)
+    }
+
+    @Test
+    fun parsesDnsActivityByClientAndDomain() {
+        val raw = """
+            {"name":"s","host":"203.0.113.10","current":{"status":"up"},
+             "containers":[],"users":[],"events":[],"series":null,
+             "dns":{"status":"ok","queries":4,"top":[{"site":"example.com","n":3}],
+               "per_user":[{"client":"Телефон","total":3,"top":[{"site":"example.com","n":3}]}],
+               "unmapped_queries":1,"domains_total":2,"domains_truncated":false,
+               "clients":[{"client":"Телефон","mapped":true,"ips":["10.8.1.2"],"total":3,
+                 "last_ts":1800000100,"domains_total":1,"truncated":false,
+                 "domains":[{"domain":"www.example.com","site":"example.com","n":2,"last_ts":1800000100}]}],
+               "domains":[{"domain":"www.example.com","site":"example.com","n":3,"last_ts":1800000100,
+                 "clients_total":2,"clients":[
+                   {"client":"Телефон","n":2,"last_ts":1800000100,"mapped":true},
+                   {"client":"10.8.1.9","n":1,"last_ts":1800000000,"mapped":false}]}]}}
+        """.trimIndent()
+        val d = ApiJson.parseDetail(raw)
+        val phone = d.dns.clients[0]
+        assertEquals("Телефон", phone.client)
+        assertTrue(phone.mapped)
+        assertEquals(listOf("10.8.1.2"), phone.ips)
+        assertEquals("www.example.com", phone.domains[0].domain)
+        assertEquals(2, phone.domains[0].count)
+        assertEquals(1800000100.0, phone.domains[0].lastTs!!, 0.01)
+        val dom = d.dns.domains[0]
+        assertEquals(2, dom.clientsTotal)
+        assertEquals("Телефон", dom.clients[0].client)
+        assertFalse(dom.clients[1].mapped)
+        assertEquals(1, d.dns.unmappedQueries)
+        assertEquals(2, d.dns.domainsTotal)
+        assertFalse(d.dns.domainsTruncated)
     }
 
     @Test

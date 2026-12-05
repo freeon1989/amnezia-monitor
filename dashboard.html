@@ -156,10 +156,24 @@ tr:last-child td{border-bottom:0}
 .bar{height:6px;border-radius:4px;background:var(--track);overflow:hidden;display:flex;margin-top:5px;min-width:90px}
 .bar span{display:block;height:100%}
 .hbar{display:grid;grid-template-columns:150px 1fr 48px;gap:10px;align-items:center;margin:7px 0;font-size:13px}
+.hbar.wide{grid-template-columns:minmax(0,1.6fr) minmax(48px,1fr) 42px 92px}
 .hbar .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hbar .b{height:10px;border-radius:6px;background:var(--track);overflow:hidden}
 .hbar .b span{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--accent),var(--accent2))}
 .hbar .n{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.hbar .when{text-align:right;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dnsbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.dnsbar input{flex:1 1 160px;min-width:140px;background:rgba(8,5,26,.7);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:6px 10px;font:inherit;outline:none}
+.dnsbar input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-a)}
+.dnsrow{cursor:pointer;border-radius:10px;padding:1px 4px}
+.dnsrow:hover{background:rgba(255,255,255,.04)}
+.dnsrow.sel{background:var(--accent-a)}
+.dnsfocus{background:var(--accent-a);border:1px solid var(--accent);border-radius:12px;padding:12px;margin:0 0 10px;font-size:13px}
+.who{color:var(--dim);font-size:11px;margin:-2px 0 6px 4px}
+.who span{color:var(--muted)}
+.wholist{margin-top:8px}
+.whoitem{display:flex;gap:10px;align-items:baseline;font-size:13px;padding:3px 0}
+.whoitem .when{margin-left:auto;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
 .note{background:#fbbf2410;border:1px dashed #fbbf2466;border-radius:12px;padding:14px;color:#f5deb0;font-size:13px}
 .note b{color:var(--amber)}
 .events{max-height:360px;overflow:auto;margin:0;padding:0;list-style:none}
@@ -258,7 +272,8 @@ html.noanim .petals{display:none}
 @media (max-width:1100px){.app{grid-template-columns:1fr}.stage{order:-1;position:sticky;top:0;z-index:5;width:100%;height:min(48vh,520px);min-height:240px;margin-bottom:14px}.row4{grid-template-columns:1.25fr 1fr}}
 @media (max-height:700px){.stage{min-height:280px}.caption{padding:16px 12px 8px;font-size:11px}.stage-load{bottom:40px;font-size:10px}}
 @media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}}
-@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}}
+@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}
+  .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}}
 </style>
 <!--STATIC_DATA-->
 </head>
@@ -322,7 +337,7 @@ const STATIC = window.__DATA__ || null;
 const META = window.__META__ || {};
 let view = (META.settings && (location.hash==="#settings" || META.first_run)) ? "settings" : "dash";
 const REFRESH_MS = 15000;
-let servers = [], cascade = null, current = (location.hash==="#settings"? null : decodeURIComponent(location.hash.slice(1))) || null, detail = null, dnsUser = null, lastLoad = 0;
+let servers = [], cascade = null, current = (location.hash==="#settings"? null : decodeURIComponent(location.hash.slice(1))) || null, detail = null, dnsUser = null, dnsMode = "client", dnsSort = "n", dnsFilter = "", dnsPick = null, lastLoad = 0;
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -446,7 +461,7 @@ function tick(){
 }
 function select(name){
   if(name===current) return;
-  current=name; dnsUser=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
+  current=name; dnsUser=null; dnsMode="client"; dnsSort="n"; dnsFilter=""; dnsPick=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
   applyTheme(themeOf(name)); renderTabs();
   $("srvBody").classList.add("out");
   load().finally(()=>$("srvBody").classList.remove("out"));
@@ -657,6 +672,87 @@ async function runDns(action){
   }
 }
 
+function dnsSortList(list){
+  const arr = list.slice();
+  arr.sort((a,b)=>{
+    const an = a.n!=null ? a.n : (a.total||0), bn = b.n!=null ? b.n : (b.total||0);
+    const at = a.last_ts||0, bt = b.last_ts||0;
+    const ak = String(a.domain||a.client||""), bk = String(b.domain||b.client||"");
+    if(dnsSort==="time") return bt-at || bn-an || ak.localeCompare(bk, "ru");
+    return bn-an || bt-at || ak.localeCompare(bk, "ru");
+  });
+  return arr;
+}
+function dnsMatch(d){
+  const q = dnsFilter.trim().toLowerCase();
+  if(!q) return true;
+  return String(d.domain||"").toLowerCase().includes(q) || String(d.site||"").toLowerCase().includes(q);
+}
+function dnsWhen(ts){ return ts ? ddhhmm(ts) : "—"; }
+function dnsFind(n, name){
+  const direct = (n.domains||[]).find(x=>x.domain===name);
+  if(direct) return direct;
+  const who = [];
+  let sum = 0, last = null, site = "";
+  for(const u of (n.clients||[])){
+    const hit = (u.domains||[]).find(x=>x.domain===name);
+    if(!hit) continue;
+    site = site || hit.site || "";
+    sum += hit.n||0;
+    if(hit.last_ts!=null && (last==null || hit.last_ts>last)) last = hit.last_ts;
+    who.push({client:u.client, n:hit.n, last_ts:hit.last_ts, mapped:u.mapped!==false});
+  }
+  if(!who.length) return null;
+  return {domain:name, site, n:sum, last_ts:last, clients:who, clients_total:who.length};
+}
+function dnsToolbar(){
+  const b = (id, on, text) => `<button type="button" class="btn sm ${on?"":"ghost"}" id="${id}">${text}</button>`;
+  return `<div class="dnsbar">
+      ${b("dnsModeClient", dnsMode==="client", "По клиентам")}
+      ${b("dnsModeDomain", dnsMode==="domain", "По доменам")}
+      <input id="dnsQ" type="search" placeholder="Фильтр по домену" value="${esc(dnsFilter)}" autocomplete="off">
+      ${b("dnsSortN", dnsSort!=="time", "По частоте")}
+      ${b("dnsSortT", dnsSort==="time", "По времени")}
+    </div>`;
+}
+function dnsBars(rows){
+  if(!rows.length) return `<div class="empty">нет доменов по этому фильтру</div>`;
+  const max = Math.max(1, ...rows.map(x=>x.n||0));
+  return rows.map(x=>{
+    const who = (dnsMode==="domain" && (x.clients||[]).length)
+      ? `<div class="who">${(x.clients||[]).slice(0,4).map(c=>`${esc(c.client)} <span>${c.n}</span>`).join(" · ")}${(x.clients_total||0)>4?" · …":""}</div>` : "";
+    return `<div class="dnsrow${dnsPick===x.domain?" sel":""}" data-dom="${esc(x.domain)}">
+        <div class="hbar wide"><span class="t" title="${esc(x.domain)}">${esc(x.domain)}</span>
+          <span class="b"><span style="width:${(x.n/max*100).toFixed(1)}%"></span></span>
+          <span class="n">${x.n}</span><span class="when">${dnsWhen(x.last_ts)}</span></div>${who}</div>`;
+  }).join("");
+}
+function dnsPickedHtml(n){
+  if(dnsMode!=="domain" || !dnsPick) return "";
+  const d = dnsFind(n, dnsPick);
+  if(!d) return "";
+  const rows = dnsSortList(d.clients||[]).map(c=>`<div class="whoitem" ${c.mapped?"":`title="IP не сопоставлен с пиром"`}><b>${esc(c.client)}</b><span>${c.n}</span><span class="when">${dnsWhen(c.last_ts)}</span></div>`).join("");
+  const extra = (d.clients_total||0)>(d.clients||[]).length ? `<div class="who">показаны ${(d.clients||[]).length} из ${d.clients_total}</div>` : "";
+  return `<div class="dnsfocus"><b>${esc(d.domain)}</b> — ${d.n} запр., последний ${dnsWhen(d.last_ts)}<div class="wholist">${rows||`<div class="who">кто спрашивал, в этом срезе не видно</div>`}</div>${extra}</div>`;
+}
+function bindDnsView(){
+  bindDnsActions();
+  const q = $("dnsQ");
+  if(q) q.oninput = ()=>{ dnsFilter = q.value; renderDNS(); };
+  const mc = $("dnsModeClient"), md = $("dnsModeDomain");
+  if(mc) mc.onclick = ()=>{ dnsMode = "client"; renderDNS(); };
+  if(md) md.onclick = ()=>{ dnsMode = "domain"; renderDNS(); };
+  const sn = $("dnsSortN"), st = $("dnsSortT");
+  if(sn) sn.onclick = ()=>{ dnsSort = "n"; renderDNS(); };
+  if(st) st.onclick = ()=>{ dnsSort = "time"; renderDNS(); };
+  document.querySelectorAll("#dns .chip.click").forEach(ch=>ch.onclick=()=>{ dnsUser = ch.dataset.u||null; renderDNS(); });
+  document.querySelectorAll("#dns .dnsrow").forEach(row=>row.onclick=()=>{
+    const dom = row.dataset.dom||null;
+    if(dnsMode==="domain" && dnsPick===dom) dnsPick = null;
+    else { dnsPick = dom; dnsMode = "domain"; }
+    renderDNS();
+  });
+}
 function renderDNS(){
   const n=detail.dns||{};
   const head=[...document.querySelectorAll("h3 span")].find(el=>el.textContent.startsWith("Сайты (по DNS"));
@@ -667,19 +763,50 @@ function renderDNS(){
   const titles={no_log:"DNS-журнал не включён на сервере.", empty:"В журнале DNS нет запросов.",
     unreadable:"Журнал DNS не удалось прочитать.", unsupported:"Формат журнала DNS не распознан."};
   const actions = dnsActionsHtml();
+  const keep = document.activeElement && document.activeElement.id==="dnsQ";
+  const caret = keep ? document.activeElement.selectionStart : null;
   if(n.status!=="ok"){ $("dnsq").textContent=""; $("dns").innerHTML=`<div class="note"><b>${titles[n.status]||"Сайты недоступны."}</b><br>${esc(n.note||"")}</div>
-      <p style="color:var(--dim);font-size:12px;margin:10px 0 0">VPN-туннель сам по себе показывает только объём трафика пользователя, а не какие сайты он открывал.</p>${actions}`;
+      <p style="color:var(--dim);font-size:12px;margin:10px 0 0">Журнал выключен, пока его не включат кнопкой ниже. VPN сам показывает только объём трафика, не домены.</p>${actions}`;
       bindDnsActions(); return; }
   $("dnsq").textContent = n.queries+" запросов"+(n.coverage_hours!=null && n.coverage_hours<23? ` · ${n.coverage_hours} ч`:"");
-  const users=n.per_user||[]; const src = dnsUser? (users.find(u=>u.client===dnsUser)||{top:[]}).top : n.top;
-  const max=Math.max(1,...src.map(x=>x.n));
-  $("dns").innerHTML = `<div class="chips" style="margin:0 0 10px">${[`<span class="chip click ${!dnsUser?"sel":""}" data-u="">Все</span>`].concat(
-      users.map(u=>`<span class="chip click ${dnsUser===u.client?"sel":""}" data-u="${esc(u.client)}">${esc(u.client)} <span style="color:var(--dim)">${u.total}</span></span>`)).join("")}</div>` +
-    (src.length? src.map(x=>`<div class="hbar"><span class="t" title="${esc(x.site)}">${esc(x.site)}</span><span class="b"><span style="width:${(x.n/max*100).toFixed(1)}%"></span></span><span class="n">${x.n}</span></div>`).join("")
-      : `<div class="empty">нет запросов</div>`) +
-    `<p style="color:var(--dim);font-size:12px;margin:10px 0 0">${n.note? esc(n.note)+"<br>":""}По DNS-запросам видно, к каким доменам обращались устройства, но не страницы и не время на сайте. Часть запросов идёт в фоне (обновления, реклама).</p>` + actions;
-  document.querySelectorAll("#dns .chip.click").forEach(ch=>ch.onclick=()=>{ dnsUser=ch.dataset.u||null; renderDNS(); });
-  bindDnsActions();
+  const modern = Array.isArray(n.clients) || Array.isArray(n.domains);
+  if(!modern){
+    const users=n.per_user||[]; const src = dnsUser? (users.find(u=>u.client===dnsUser)||{top:[]}).top : n.top;
+    const max=Math.max(1,...src.map(x=>x.n));
+    $("dns").innerHTML = `<div class="chips" style="margin:0 0 10px">${[`<span class="chip click ${!dnsUser?"sel":""}" data-u="">Все</span>`].concat(
+        users.map(u=>`<span class="chip click ${dnsUser===u.client?"sel":""}" data-u="${esc(u.client)}">${esc(u.client)} <span style="color:var(--dim)">${u.total}</span></span>`)).join("")}</div>` +
+      (src.length? src.map(x=>`<div class="hbar"><span class="t" title="${esc(x.site)}">${esc(x.site)}</span><span class="b"><span style="width:${(x.n/max*100).toFixed(1)}%"></span></span><span class="n">${x.n}</span></div>`).join("")
+        : `<div class="empty">нет запросов</div>`) +
+      `<p style="color:var(--dim);font-size:12px;margin:10px 0 0">${n.note? esc(n.note)+"<br>":""}По DNS-запросам видно, к каким доменам обращались устройства, но не страницы и не время на сайте. Часть запросов идёт в фоне (обновления, реклама).</p>` + actions;
+    document.querySelectorAll("#dns .chip.click").forEach(ch=>ch.onclick=()=>{ dnsUser=ch.dataset.u||null; renderDNS(); });
+    bindDnsActions();
+    return;
+  }
+  const users = n.clients||[];
+  const selected = dnsUser && users.some(u=>u.client===dnsUser) ? users.find(u=>u.client===dnsUser) : null;
+  let src, trunc = "";
+  if(dnsMode==="client" && selected){
+    src = selected.domains||[];
+    if(selected.truncated) trunc = `Показаны ${src.length} из ${selected.domains_total} доменов этого клиента — самые частые и самые свежие.`;
+    if(selected.mapped===false) trunc = (trunc? trunc+" ":"") + "Имя пира не найдено: в журнале только этот адрес туннеля.";
+  } else {
+    src = n.domains||[];
+    if(n.domains_truncated) trunc = `Показаны ${src.length} из ${n.domains_total} доменов — самые частые и самые свежие.`;
+  }
+  src = dnsSortList(src.filter(dnsMatch));
+  const chips = dnsMode==="client" ? `<div class="chips" style="margin:0 0 10px">${[`<span class="chip click ${!selected?"sel":""}" data-u="">Все</span>`].concat(
+      users.map(u=>{
+        const title = u.mapped===false ? "IP не сопоставлен с пиром" : (u.ips||[]).join(", ");
+        return `<span class="chip click ${selected&&selected.client===u.client?"sel":""}" data-u="${esc(u.client)}" title="${esc(title)}">${esc(u.client)} <span style="color:var(--dim)">${u.total}</span></span>`;
+      })).join("")}</div>` : "";
+  const unmapped = n.unmapped_queries ? `Запросов без имени пира: ${n.unmapped_queries}. Вместо имени показан IP из журнала. ` : "";
+  $("dns").innerHTML = dnsToolbar() + chips + dnsPickedHtml(n) + dnsBars(src) +
+    `<p style="color:var(--dim);font-size:12px;margin:10px 0 0">${n.note? esc(n.note)+"<br>":""}${esc(trunc)}${trunc?"<br>":""}${esc(unmapped)}Имя берётся из clientsTable (или из конфига монитора) по ключу пира, чей адрес в туннеле совпал с IP запроса. Видны домены, не страницы. Журнал сам не включается. Часть запросов идёт в фоне.</p>` + actions;
+  bindDnsView();
+  if(keep){
+    const el = $("dnsQ");
+    if(el){ el.focus(); try{ el.setSelectionRange(caret, caret); }catch(e){} }
+  }
 }
 
 function renderNoServers(){

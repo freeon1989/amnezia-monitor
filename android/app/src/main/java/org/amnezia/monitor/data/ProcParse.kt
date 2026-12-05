@@ -9,6 +9,11 @@ object ProcParse {
     )
     private val UNBOUND = Regex("""(?:^\[(\d+)\].*?)?info: ([0-9a-fA-F.:]+) (\S+?)\.? (\w+) IN\b""")
     private val SKIP_SUFFIX = listOf(".in-addr.arpa", ".ip6.arpa", ".local", ".lan", ".internal")
+    private val IPV4 = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$""")
+    private val IPV6 = Regex("""^[0-9a-fA-F:]+$""")
+    private const val DNS_DOMAINS_PER_CLIENT = 100
+    private const val DNS_DOMAIN_CAP = 200
+    private const val DNS_WHO_CAP = 16
 
     /** Как re.match в агенте: совпадение с начала строки, не обязательно до конца (кроме веток с `$`). */
     fun allowed(cmd: String): Boolean = ALLOWED.find(cmd)?.range?.first == 0
@@ -160,39 +165,160 @@ object ProcParse {
         return res
     }
 
-    fun dnsTop(text: String, peers: List<WgPeer>): DnsInfo {
+    fun dnsTop(text: String, peers: List<WgPeer>, names: Map<String, String> = emptyMap()): DnsInfo {
         val ipToClient = linkedMapOf<String, String>()
         for (p in peers) {
-            val client = p.pubkey.take(8)
+            val named = names[p.pubkey]?.trim().orEmpty()
+            val client = if (named.isNotEmpty()) named else p.pubkey.take(8) + "…"
             for (a in p.allowedIps.split(',')) {
-                val ip = a.trim().substringBefore('/')
-                if (ip.isNotBlank()) ipToClient[ip] = client
+                val ip = a.trim().substringBefore('/').trim()
+                if (ip.isNotEmpty()) ipToClient[ip] = client
             }
         }
         val counts = linkedMapOf<String, Int>()
-        val per = linkedMapOf<String, MutableMap<String, Int>>()
+        val perSite = linkedMapOf<String, MutableMap<String, Int>>()
+        val perDomain = linkedMapOf<String, DomAcc>()
+        val ipsOf = linkedMapOf<String, MutableSet<String>>()
+        val byDomain = linkedMapOf<String, DomWho>()
         var queries = 0
         for (line in text.lineSequence()) {
             val row = dnsLine(line.trim()) ?: continue
             queries++
-            val site = rootDomain(row.second)
+            val site = rootDomain(row.domain)
             counts[site] = (counts[site] ?: 0) + 1
-            val client = ipToClient[row.first] ?: row.first
-            val bucket = per.getOrPut(client) { linkedMapOf() }
-            bucket[site] = (bucket[site] ?: 0) + 1
+            val known = ipToClient[row.ip]
+            val client = known ?: row.ip
+            val mapped = known != null && !looksLikeIp(client)
+            val sites = perSite.getOrPut(client) { linkedMapOf() }
+            sites[site] = (sites[site] ?: 0) + 1
+            ipsOf.getOrPut(client) { linkedSetOf() }.add(row.ip)
+            val dom = perDomain.getOrPut(client) { DomAcc() }.domains.getOrPut(row.domain) { Hit(site) }
+            dom.n += 1
+            dom.last = later(dom.last, row.ts)
+            val bucket = byDomain.getOrPut(row.domain) { DomWho(site) }
+            val who = bucket.who.getOrPut(client) { HitWho(mapped) }
+            who.n += 1
+            who.last = later(who.last, row.ts)
         }
         if (queries == 0) {
-            return DnsInfo("no_log", "Журнал DNS на сервере пуст или не включён. Включить его можно в Amnezia Monitor на компьютере: кнопка «Включить DNS-журнал» на карточке сервера.", null, emptyList(), emptyList())
+            return DnsInfo(
+                "no_log",
+                "Журнал DNS на сервере пуст или не включён. Включить его можно в Amnezia Monitor на компьютере: кнопка «Включить DNS-журнал» на карточке сервера.",
+                null, emptyList(), emptyList(),
+            )
         }
         val top = counts.entries.sortedByDescending { it.value }.take(12).map { DnsSite(it.key, it.value) }
-        val users = per.map { (client, sites) ->
+        val users = perSite.map { (client, sites) ->
             val items = sites.entries.sortedByDescending { it.value }.take(8).map { DnsSite(it.key, it.value) }
             DnsUser(client, sites.values.sum(), items)
         }.sortedByDescending { it.total }
-        return DnsInfo("ok", null, queries, top, users)
+        val clients = perDomain.map { (client, acc) ->
+            val doms = acc.domains.map { (domain, hit) ->
+                DnsDomain(domain, hit.site, hit.n, hit.last)
+            }
+            val shown = pickRows(doms, DNS_DOMAINS_PER_CLIENT, { it.domain }, { it.count }, { it.lastTs })
+            val last = doms.mapNotNull { it.lastTs }.maxOrNull()
+            DnsClientActivity(
+                client = client,
+                total = doms.sumOf { it.count },
+                lastTs = last,
+                mapped = !looksLikeIp(client),
+                ips = ipsOf[client].orEmpty().sorted(),
+                domains = shown,
+                domainsTotal = doms.size,
+                truncated = shown.size < doms.size,
+            )
+        }.sortedByDescending { it.total }
+        val domains = byDomain.map { (domain, bucket) ->
+            val who = bucket.who.map { (client, hit) ->
+                DnsWho(client, hit.n, hit.last, hit.mapped)
+            }.sortedWith(compareByDescending<DnsWho> { it.count }.thenByDescending { it.lastTs ?: 0.0 }.thenBy { it.client })
+            val last = who.mapNotNull { it.lastTs }.maxOrNull()
+            DnsDomainActivity(
+                domain = domain,
+                site = bucket.site,
+                count = who.sumOf { it.count },
+                lastTs = last,
+                clients = who.take(DNS_WHO_CAP),
+                clientsTotal = who.size,
+            )
+        }
+        val shownDomains = pickRows(domains, DNS_DOMAIN_CAP, { it.domain }, { it.count }, { it.lastTs })
+        val unmapped = clients.filter { !it.mapped }.sumOf { it.total }
+        return DnsInfo(
+            status = "ok",
+            note = null,
+            queries = queries,
+            top = top,
+            perUser = users,
+            clients = clients,
+            domains = shownDomains,
+            unmappedQueries = unmapped,
+            domainsTotal = domains.size,
+            domainsTruncated = shownDomains.size < domains.size,
+        )
     }
 
-    private fun dnsLine(line: String): Pair<String, String>? {
+    private class Hit(val site: String) {
+        var n: Int = 0
+        var last: Double? = null
+    }
+
+    private class HitWho(val mapped: Boolean) {
+        var n: Int = 0
+        var last: Double? = null
+    }
+
+    private class DomAcc {
+        val domains = linkedMapOf<String, Hit>()
+    }
+
+    private class DomWho(val site: String) {
+        val who = linkedMapOf<String, HitWho>()
+    }
+
+    private data class DnsRow(val ts: Double?, val ip: String, val domain: String)
+
+    private fun later(cur: Double?, ts: Double?): Double? {
+        if (ts == null) return cur
+        if (cur == null || ts > cur) return ts
+        return cur
+    }
+
+    private fun looksLikeIp(value: String): Boolean {
+        if (IPV4.matches(value)) return true
+        return ':' in value && IPV6.matches(value)
+    }
+
+    private fun <T> pickRows(
+        items: List<T>,
+        cap: Int,
+        id: (T) -> String,
+        n: (T) -> Int,
+        ts: (T) -> Double?,
+    ): List<T> {
+        if (items.size <= cap) return items
+        val byN = items.sortedWith(compareByDescending<T> { n(it) }.thenByDescending { ts(it) ?: 0.0 }.thenBy { id(it) })
+        val byT = items.sortedWith(compareByDescending<T> { ts(it) ?: 0.0 }.thenByDescending { n(it) }.thenBy { id(it) })
+        val fresh = maxOf(1, cap / 3)
+        val freq = cap - fresh
+        val chosen = ArrayList<T>(cap)
+        val seen = HashSet<String>()
+        for (d in byN.take(freq)) {
+            chosen.add(d)
+            seen.add(id(d))
+        }
+        for (d in byT) {
+            val k = id(d)
+            if (k in seen) continue
+            chosen.add(d)
+            seen.add(k)
+            if (chosen.size >= cap) break
+        }
+        return chosen
+    }
+
+    private fun dnsLine(line: String): DnsRow? {
         if (line.isEmpty()) return null
         if (line.startsWith("{")) {
             val o = runCatching {
@@ -202,12 +328,15 @@ object ProcParse {
             val ip = (o["IP"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
             val dom = qh.trim('.').lowercase()
             if (!keepDomain(dom)) return null
-            return ip to dom
+            val rawT = (o["T"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            val ts = rawT?.let { runCatching { java.time.Instant.parse(it).epochSecond.toDouble() }.getOrNull() }
+            return DnsRow(ts, ip, dom)
         }
         val m = UNBOUND.find(line) ?: return null
         val dom = m.groupValues[3].trim('.').lowercase()
         if (!keepDomain(dom)) return null
-        return m.groupValues[2] to dom
+        val ts = m.groupValues[1].toDoubleOrNull()
+        return DnsRow(ts, m.groupValues[2], dom)
     }
 
     private fun keepDomain(dom: String): Boolean {

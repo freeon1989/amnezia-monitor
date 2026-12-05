@@ -136,12 +136,53 @@ data class DnsSite(val site: String, val count: Int)
 
 data class DnsUser(val client: String, val total: Int, val top: List<DnsSite>)
 
+/** Один домен клиента: сколько раз резолвили и когда был последний запрос. */
+data class DnsDomain(
+    val domain: String,
+    val site: String,
+    val count: Int,
+    val lastTs: Double?,
+)
+
+/** Кто спрашивал домен — для обратного вида. */
+data class DnsWho(
+    val client: String,
+    val count: Int,
+    val lastTs: Double?,
+    val mapped: Boolean,
+)
+
+data class DnsClientActivity(
+    val client: String,
+    val total: Int,
+    val lastTs: Double?,
+    val mapped: Boolean,
+    val ips: List<String>,
+    val domains: List<DnsDomain>,
+    val domainsTotal: Int,
+    val truncated: Boolean,
+)
+
+data class DnsDomainActivity(
+    val domain: String,
+    val site: String,
+    val count: Int,
+    val lastTs: Double?,
+    val clients: List<DnsWho>,
+    val clientsTotal: Int,
+)
+
 data class DnsInfo(
     val status: String,
     val note: String?,
     val queries: Int?,
     val top: List<DnsSite>,
     val perUser: List<DnsUser>,
+    val clients: List<DnsClientActivity> = emptyList(),
+    val domains: List<DnsDomainActivity> = emptyList(),
+    val unmappedQueries: Int = 0,
+    val domainsTotal: Int = 0,
+    val domainsTruncated: Boolean = false,
 )
 
 data class EventRow(val ts: Double, val kind: String?, val message: String)

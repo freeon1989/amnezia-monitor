@@ -2,6 +2,7 @@
 """Агрегации для веб-панели: читают только SQLite-историю (никаких подключений к серверам)."""
 from __future__ import annotations
 
+import re
 import time
 from collections import defaultdict
 
@@ -22,6 +23,144 @@ DNS_NOTES = {
     "unsupported": "Журнал DNS прочитан, но его формат не распознан.",
     "nodata": "Данных пока нет — дождитесь первого опроса.",
 }
+
+# Сколько строк отдавать в панель. В базу пишется всё окно 24 ч, здесь — край по частоте и по времени.
+DNS_CLIENT_CAP = 80
+DNS_DOMAINS_PER_CLIENT = 100
+DNS_DOMAIN_CAP = 200
+DNS_WHO_CAP = 16
+
+_IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
+_IPV6 = re.compile(r"^[0-9a-fA-F:]+$")
+
+
+def client_name_mapped(name: str) -> bool:
+    """False, если вместо имени пира в журнале остался сам IP источника."""
+    s = (name or "").strip()
+    if not s:
+        return False
+    if _IPV4.match(s):
+        return False
+    if ":" in s and _IPV6.match(s):
+        return False
+    return True
+
+
+def _ts(value):
+    if value is None:
+        return None
+    return float(value)
+
+
+def _pick_rows(items: list, cap: int) -> tuple:
+    """Оставляет самые частые и самые свежие, чтобы обе сортировки видели свой край."""
+    if len(items) <= cap:
+        return list(items), False
+    by_n = sorted(items, key=lambda d: (-d["n"], -(_ts(d.get("last_ts")) or 0), d.get("domain") or d.get("client") or ""))
+    by_t = sorted(items, key=lambda d: (-(_ts(d.get("last_ts")) or 0), -d["n"], d.get("domain") or d.get("client") or ""))
+    fresh_slots = max(1, cap // 3)
+    freq_slots = cap - fresh_slots
+    chosen, seen = [], set()
+
+    def key(d):
+        if d.get("domain"):
+            return "d:" + d["domain"]
+        return "c:" + str(d.get("client") or "")
+
+    for d in by_n[:freq_slots]:
+        chosen.append(d)
+        seen.add(key(d))
+    for d in by_t:
+        k = key(d)
+        if k in seen:
+            continue
+        chosen.append(d)
+        seen.add(k)
+        if len(chosen) >= cap:
+            break
+    return chosen, True
+
+
+def dns_activity_from_groups(groups) -> dict:
+    """Группы (client, ip, domain, site, n, last_ts) → списки «клиент → домены» и «домен → клиенты».
+
+    Имя клиента уже записано при опросе: allowed-ips пира совпал с IP строки Unbound,
+    имя взято из clientsTable или из clients в конфиге. Если совпадения не было, client — сам IP.
+    """
+    per = {}
+    by_dom = {}
+    unmapped = 0
+    for g in groups:
+        client = str(g["client"] or "")
+        ip = str(g["ip"] or "")
+        domain = str(g["domain"] or "")
+        site = str(g["site"] or domain)
+        n = int(g["n"] or 0)
+        last = _ts(g["last_ts"])
+        if not domain or n <= 0:
+            continue
+        mapped = client_name_mapped(client)
+        if not mapped:
+            unmapped += n
+        slot = per.setdefault(client, {"ips": set(), "domains": {}})
+        if ip:
+            slot["ips"].add(ip)
+        dslot = slot["domains"].setdefault(domain, {"site": site, "n": 0, "last_ts": None})
+        dslot["n"] += n
+        if last is not None and (dslot["last_ts"] is None or last > dslot["last_ts"]):
+            dslot["last_ts"] = last
+        rec = by_dom.setdefault(domain, {"site": site, "n": 0, "last_ts": None, "who": {}})
+        rec["n"] += n
+        if last is not None and (rec["last_ts"] is None or last > rec["last_ts"]):
+            rec["last_ts"] = last
+        who = rec["who"].setdefault(client, {"n": 0, "last_ts": None, "mapped": mapped})
+        who["n"] += n
+        if last is not None and (who["last_ts"] is None or last > who["last_ts"]):
+            who["last_ts"] = last
+
+    clients = []
+    for name, slot in per.items():
+        doms = [{"domain": d, "site": v["site"], "n": v["n"], "last_ts": v["last_ts"]}
+                for d, v in slot["domains"].items()]
+        shown, truncated = _pick_rows(doms, DNS_DOMAINS_PER_CLIENT)
+        last_vals = [d["last_ts"] for d in doms if d["last_ts"] is not None]
+        clients.append({
+            "client": name,
+            "mapped": client_name_mapped(name),
+            "ips": sorted(slot["ips"]),
+            "total": sum(d["n"] for d in doms),
+            "last_ts": max(last_vals) if last_vals else None,
+            "domains_total": len(doms),
+            "truncated": truncated,
+            "domains": shown,
+        })
+    clients.sort(key=lambda c: (-c["total"], c["client"]))
+    clients_total = len(clients)
+    clients_out = clients[:DNS_CLIENT_CAP]
+
+    domains = []
+    for domain, rec in by_dom.items():
+        who = [{"client": c, "n": v["n"], "last_ts": v["last_ts"], "mapped": v["mapped"]}
+               for c, v in rec["who"].items()]
+        who.sort(key=lambda w: (-w["n"], -(_ts(w["last_ts"]) or 0), w["client"]))
+        domains.append({
+            "domain": domain,
+            "site": rec["site"],
+            "n": rec["n"],
+            "last_ts": rec["last_ts"],
+            "clients_total": len(who),
+            "clients": who[:DNS_WHO_CAP],
+        })
+    shown_d, domains_truncated = _pick_rows(domains, DNS_DOMAIN_CAP)
+    return {
+        "clients": clients_out,
+        "clients_total": clients_total,
+        "clients_truncated": clients_total > len(clients_out),
+        "domains": shown_d,
+        "domains_total": len(domains),
+        "domains_truncated": domains_truncated,
+        "unmapped_queries": unmapped,
+    }
 
 
 def server_names(store, cfg=None) -> list:
@@ -221,10 +360,14 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
         if reach is not None and reach < 23 * 3600:
             note = ("Показаны фактические %.1f ч из 24. Более ранних записей в журнале сервера нет, "
                     "программа их не достраивает." % coverage_hours)
+        groups = db.execute(
+            "SELECT client, ip, domain, site, COUNT(*) n, MAX(ts) last_ts FROM dns "
+            "WHERE server=? AND ts>=? GROUP BY client, ip, domain, site", (name, since))
         dns.update({"status": "ok", "note": note, "queries": cnt, "coverage_hours": coverage_hours,
                     "top": [{"site": x["site"], "n": x["n"]} for x in top],
                     "per_user": [{"client": k, "total": sum(i["n"] for i in v), "top": v} for k, v in per.items()]})
         dns["per_user"].sort(key=lambda u: -u["total"])
+        dns.update(dns_activity_from_groups(groups))
 
     events = [{"ts": e["ts"], "kind": e["kind"], "message": e["message"]} for e in db.execute(
         "SELECT * FROM events WHERE server=? ORDER BY ts DESC LIMIT 25", (name,))]

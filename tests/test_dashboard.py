@@ -235,6 +235,12 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(d1["dns"]["status"], "ok")
         self.assertIn("youtube.com", [x["site"] for x in d1["dns"]["top"]])
         self.assertIn("Мама", [u["client"] for u in d1["dns"]["per_user"]])
+        mama = next(c for c in d1["dns"]["clients"] if c["client"] == "Мама")
+        self.assertTrue(mama["mapped"])
+        self.assertGreater(mama["total"], 0)
+        self.assertTrue(mama["domains"])
+        self.assertIsNotNone(mama["domains"][0]["last_ts"])
+        self.assertTrue(any(c["client"] == "Мама" for d in d1["dns"]["domains"] for c in d["clients"]))
         self.assertTrue(any("xray" in e["message"] for e in d1["events"]))
         d2 = api.api_server(store, cfg, "test2", now)
         self.assertEqual(d2["dns"]["status"], "no_log")
@@ -249,6 +255,77 @@ class Aggregation(unittest.TestCase):
         html = dashboard.render_html(snap, demo=True)
         self.assertIn("window.__DATA__", html)
         self.assertNotIn("CHANGE_ME", html)            # пароли не утекают в панель
+
+
+class DnsActivity(unittest.TestCase):
+    def test_client_and_reverse_domain(self):
+        cfg = am.Config(servers=[am.ServerCfg(name="s", host="203.0.113.10")])
+        store = am.Store(":memory:")
+        now = NOW
+        store.db.execute(
+            "INSERT INTO polls(ts, server, reachable, ssh_ok, peers_online) VALUES (?,?,1,1,1)",
+            (now, "s"))
+        rows = [
+            (now - 100, "s", "Телефон", "10.8.1.2", "www.example.com", "example.com", "A"),
+            (now - 40, "s", "Телефон", "10.8.1.2", "www.example.com", "example.com", "AAAA"),
+            (now - 10, "s", "Телефон", "10.8.1.2", "api.example.com", "example.com", "A"),
+            (now - 20, "s", "Ноутбук", "10.8.1.3", "www.example.com", "example.com", "A"),
+            (now - 5, "s", "10.8.1.9", "10.8.1.9", "news.example.org", "example.org", "A"),
+        ]
+        for r in rows:
+            store.db.execute(
+                "INSERT INTO dns(ts, server, client, ip, domain, site, qtype) VALUES (?,?,?,?,?,?,?)", r)
+        store.commit()
+        dns = api.api_server(store, cfg, "s", now)["dns"]
+        self.assertEqual(dns["status"], "ok")
+        by = {c["client"]: c for c in dns["clients"]}
+        self.assertEqual(by["Телефон"]["total"], 3)
+        self.assertTrue(by["Телефон"]["mapped"])
+        self.assertEqual(by["Телефон"]["ips"], ["10.8.1.2"])
+        phone = {x["domain"]: x for x in by["Телефон"]["domains"]}
+        self.assertEqual(phone["www.example.com"]["n"], 2)
+        self.assertEqual(phone["www.example.com"]["last_ts"], now - 40)
+        self.assertEqual(phone["www.example.com"]["site"], "example.com")
+        self.assertFalse(by["10.8.1.9"]["mapped"])
+        self.assertEqual(dns["unmapped_queries"], 1)
+        rev = {x["domain"]: x for x in dns["domains"]}
+        who = {c["client"]: c["n"] for c in rev["www.example.com"]["clients"]}
+        self.assertEqual(who, {"Телефон": 2, "Ноутбук": 1})
+        self.assertEqual(rev["www.example.com"]["last_ts"], now - 20)
+        self.assertTrue(any(x["site"] == "example.com" for x in dns["top"]))
+        self.assertIn("Телефон", [u["client"] for u in dns["per_user"]])
+        self.assertFalse(api.client_name_mapped("10.8.1.9"))
+        self.assertFalse(api.client_name_mapped("fd00::2"))
+        self.assertTrue(api.client_name_mapped("Телефон"))
+
+    def test_long_list_keeps_frequent_and_recent(self):
+        groups = []
+        for i in range(150):
+            groups.append({
+                "client": "А", "ip": "10.8.1.2", "domain": "d%d.example.com" % i,
+                "site": "example.com", "n": 150 - i, "last_ts": 1_000_000 + i,
+            })
+        old_client, old_dom = api.DNS_DOMAINS_PER_CLIENT, api.DNS_DOMAIN_CAP
+        api.DNS_DOMAINS_PER_CLIENT = 10
+        api.DNS_DOMAIN_CAP = 10
+        try:
+            act = api.dns_activity_from_groups(groups)
+        finally:
+            api.DNS_DOMAINS_PER_CLIENT = old_client
+            api.DNS_DOMAIN_CAP = old_dom
+        c = act["clients"][0]
+        self.assertTrue(c["truncated"])
+        self.assertEqual(c["domains_total"], 150)
+        self.assertEqual(len(c["domains"]), 10)
+        domains = {d["domain"] for d in c["domains"]}
+        self.assertIn("d0.example.com", domains)       # самый частый
+        self.assertIn("d149.example.com", domains)     # самый свежий
+        self.assertTrue(act["domains_truncated"])
+        self.assertEqual(act["domains_total"], 150)
+        rev = {d["domain"] for d in act["domains"]}
+        self.assertEqual(len(rev), 10)
+        self.assertIn("d0.example.com", rev)
+        self.assertIn("d149.example.com", rev)
 
 
 class HTTPServerTest(unittest.TestCase):
