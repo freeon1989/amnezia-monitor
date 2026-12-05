@@ -234,5 +234,6 @@ def test_dashboard_stage_fills_and_has_load_rings():
     assert "globe-flag" in html and "id=\"gfA\"" in html
     assert "id=\"ringCpu\"" in html and "id=\"ringMem\"" in html
     assert "function setStageLoad" in html
+    assert 'id="cast"' in html and "cast-hero" in html and "function applyCast" in html
     assert "display:none" not in html.split("@media (max-width:1100px)")[1].split("@media")[0] or ".stage{order:-1" in html
     assert ".stage{order:-1" in html

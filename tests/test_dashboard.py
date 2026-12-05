@@ -449,9 +449,11 @@ class NatAndOverview(unittest.TestCase):
         self.assertTrue(am.ip_is_nat("127.0.0.1"))
         self.assertTrue(am.ip_is_nat("172.17.0.4"))
         self.assertFalse(am.ip_is_nat("10.8.1.2"))
-        cmd = am.READ_ONLY_COMMANDS["conntrack"].format(docker="docker", c="amnezia-awg")
-        self.assertTrue(am._ALLOWED_RE.match(cmd))
+        import host_flows
+        cmd = host_flows.proc_command("", "4242")
+        self.assertTrue(am._ALLOWED_RE.match(cmd), cmd)
         self.assertIn("nf_conntrack", cmd)
+        self.assertTrue(am._ALLOWED_RE.match(host_flows.conntrack_command("sudo -n ", "4242")))
         entries = [{"ip": "172.17.0.4", "client": "172.17.0.4", "ts": NOW - 10, "domain": "www.example.com"}]
         am.attribute_nat_dns(entries, [{"client": "Телефон", "ip": "10.8.1.2", "flows": 1}], NOW)
         self.assertEqual(entries[0]["client"], "Телефон")
@@ -585,7 +587,9 @@ class RuTraffic(unittest.TestCase):
                 self.cmds.append(cmd)
                 if "docker ps" in cmd:
                     return 0, "amnezia-awg|Up 1 hour|amnezia-awg|", ""
-                if "nf_conntrack" in cmd:
+                if "inspect" in cmd:
+                    return 0, "4242\n", ""
+                if "conntrack -L -o extended" in cmd:
                     return 0, (
                         "ipv4 2 tcp 6 20 src=10.8.1.2 dst=203.0.113.50 sport=1 dport=443 "
                         "packets=3 bytes=30 src=203.0.113.50 dst=10.8.1.2 sport=443 dport=1"
@@ -595,10 +599,11 @@ class RuTraffic(unittest.TestCase):
         off = Rec()
         srv = am.ServerCfg(name="s", host="203.0.113.10")
         am.collect(srv, lambda _s: off, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=False)
-        self.assertFalse(any("nf_conntrack" in c for c in off.cmds))
+        self.assertFalse(any("conntrack" in c or "nf_conntrack" in c for c in off.cmds))
         on = Rec()
         res = am.collect(srv, lambda _s: on, NOW, {}, 180, probe=lambda _s: (1.0, None), ru_watch=True)
-        self.assertTrue(any("nf_conntrack" in c for c in on.cmds))
+        self.assertTrue(any("conntrack -L -o extended" in c for c in on.cmds))
+        self.assertEqual(res.ru_method, "host_conntrack")
         self.assertEqual(res.ru_flows[0]["dst"], "203.0.113.50")
         self.assertNotIn(self.SECRET, json.dumps(res.ru_flows))
 

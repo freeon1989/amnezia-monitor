@@ -681,9 +681,15 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
     ru_clients = {}
     ru_errors = []
     for name in names:
-        err = (store.get_state(f"srv:{name}", {}) or {}).get("ru_error")
-        if err:
-            ru_errors.append({"server": name, "error": err})
+        st_ru = store.get_state(f"srv:{name}", {}) or {}
+        if st_ru.get("ru_note") or st_ru.get("ru_error") or st_ru.get("ru_install"):
+            ru_errors.append({
+                "server": name,
+                "error": st_ru.get("ru_error"),
+                "note": st_ru.get("ru_note"),
+                "method": st_ru.get("ru_method") or "",
+                "install": bool(st_ru.get("ru_install")),
+            })
     try:
         flow_rows = list(db.execute(
             "SELECT server, client, dst, dport, SUM(bytes) b, COUNT(*) n, MAX(ts) last_ts, SUM(ru) ru_n "

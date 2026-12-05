@@ -400,6 +400,171 @@ class SettingsContext:
             raise SettingsError("не удалось скачать список RIPE: %s" % type(e).__name__)
         return {"ok": True, "networks": n}
 
+    def ru_install(self, payload: dict) -> dict:
+        """Поставить conntrack на хост. Только эта кнопка. VPN и контейнеры не трогает."""
+        import amnezia_monitor as am
+        import conntrack_setup
+        import dns_setup
+        name = str((payload or {}).get("name") or "").strip()
+        cfg = am.load_config(self.config_path, allow_empty=True)
+        srv = next((s for s in cfg.servers if s.name == name), None)
+        if srv is None:
+            raise SettingsError("неизвестный сервер")
+        remote = self.dns_remote_factory(srv) if self.dns_remote_factory else dns_setup.connect(srv, self.runner_factory)
+        try:
+            result = conntrack_setup.install(remote, srv.docker_cmd)
+        finally:
+            try:
+                remote.close()
+            except Exception:
+                pass
+        self._tune_event(name, "Установка conntrack: %s" % result.get("message", ""))
+        if not result.get("ok"):
+            raise SettingsError(result.get("message") or "установка не прошла")
+        return result
+
+    def tune_diagnose(self, _payload: dict = None) -> dict:
+        """Только чтение: что уже настроено. Ничего не включает и не ставит."""
+        import amnezia_monitor as am
+        import host_flows
+        import tune_plan
+        import ru_traffic
+        cfg = am.load_config(self.config_path, allow_empty=True)
+        store = am.Store(cfg.db_path)
+        try:
+            rows = []
+            for srv in cfg.servers:
+                st = store.get_state("srv:%s" % srv.name, {}) or {}
+                rows.append(self._tune_facts(srv, st))
+            nets = ru_traffic.load_ripe(str(Path(self.data_dir) / "ru-delegated.txt"))
+            raw = read_raw(self.config_path)
+            bc = raw.get("block_check") if isinstance(raw.get("block_check"), dict) else {}
+            blocks_on = True if not bc else bool(bc.get("enabled", True))
+            return tune_plan.facts_to_plan(
+                rows, bool(getattr(cfg, "ru_watch", False)), bool(nets.nets), len(nets.nets), blocks_on)
+        finally:
+            store.db.close()
+
+    def tune_apply(self, payload: dict) -> dict:
+        """Выполняет только отмеченные пункты свежего плана. Уже сделанное пропускает."""
+        import tune_plan
+        plan = self.tune_diagnose({})
+        steps = tune_plan.steps_from_choice(
+            plan, (payload or {}).get("servers") or {}, (payload or {}).get("global") or [])
+        results = tune_plan.execute(steps, self._tune_action, self._tune_event)
+        return {"ok": True, "results": results}
+
+    def _tune_facts(self, srv, state: dict) -> dict:
+        import amnezia_monitor as am
+        import host_flows
+        reachable = bool(state.get("up"))
+        dns_on = state.get("dns_status") in ("ok", "empty")
+        method = state.get("ru_method") or ""
+        conntrack_ok = method in ("host_conntrack", "proc")
+        conntrack_missing = method in ("", "none", "tcpdump") or bool(state.get("ru_install"))
+        error = ""
+        if not reachable:
+            return {"name": srv.name, "reachable": False, "dns_on": False, "conntrack_ok": False,
+                    "conntrack_missing": False, "error": "нет свежего успешного опроса"}
+        if not self.runner_factory:
+            return {"name": srv.name, "reachable": True, "dns_on": dns_on, "conntrack_ok": conntrack_ok,
+                    "conntrack_missing": conntrack_missing and not conntrack_ok, "error": error}
+        runner = None
+        try:
+            runner = self.runner_factory(srv)
+            rc, ps, _err = runner.run(am.READ_ONLY_COMMANDS["docker_ps"].format(docker=srv.docker_cmd))
+            saw_ok = False
+            saw_missing = False
+            notes = []
+            for c in am.parse_docker_ps(ps if rc == 0 else ""):
+                if c["type"] not in am.WG_TYPES or not c["up"]:
+                    continue
+                info = host_flows.probe(runner.run, srv.docker_cmd, c["name"], "awg0")
+                if info.get("note"):
+                    notes.append(info["note"])
+                if info.get("method") in ("host_conntrack", "proc"):
+                    saw_ok = True
+                if info.get("conntrack_missing") or info.get("install"):
+                    saw_missing = True
+            if notes or saw_ok or saw_missing:
+                conntrack_ok = saw_ok
+                conntrack_missing = saw_missing and not saw_ok
+                error = " ".join(notes)[:300]
+        except Exception as e:
+            error = type(e).__name__
+        finally:
+            if runner is not None:
+                try:
+                    runner.close()
+                except Exception:
+                    pass
+        try:
+            import dns_setup
+            remote = self.dns_remote_factory(srv) if self.dns_remote_factory else dns_setup.connect(srv, self.runner_factory)
+            try:
+                info = dns_setup.inspect(remote, getattr(srv, "docker_cmd", None) or "docker")
+                if "enabled" in info:
+                    dns_on = bool(info.get("enabled"))
+            finally:
+                try:
+                    remote.close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return {"name": srv.name, "reachable": True, "dns_on": dns_on, "conntrack_ok": conntrack_ok,
+                "conntrack_missing": conntrack_missing, "error": error}
+
+    def _tune_action(self, step: dict) -> None:
+        import dns_setup
+        item = step["id"]
+        if item == "dns":
+            import amnezia_monitor as am
+            cfg = am.load_config(self.config_path, allow_empty=True)
+            srv = next((s for s in cfg.servers if s.name == step.get("server")), None)
+            if srv is None:
+                raise SettingsError("неизвестный сервер")
+            remote = self.dns_remote_factory(srv) if self.dns_remote_factory else None
+            result = dns_setup.run_for_server(srv, "enable", runner_factory=self.runner_factory, remote=remote)
+            if not result.get("ok"):
+                raise SettingsError(result.get("message") or "журнал не включился")
+            return
+        if item == "conntrack":
+            self.ru_install({"name": step.get("server")})
+            return
+        if item == "watch":
+            self.ru_watch({"enabled": True})
+            return
+        if item == "ru_list":
+            self.ru_list({"action": "download"})
+            return
+        if item == "blocks":
+            raw = read_raw(self.config_path)
+            bc = dict(raw.get("block_check") or {})
+            bc["enabled"] = True
+            if "interval_hours" not in bc:
+                bc["interval_hours"] = 6
+            raw["block_check"] = bc
+            write_raw(self.config_path, raw)
+            if self.on_saved:
+                self.on_saved()
+            return
+        raise SettingsError("неизвестный пункт")
+
+    def _tune_event(self, server: str, message: str) -> None:
+        import time
+        import amnezia_monitor as am
+        text = (message or "").replace("\n", " ")[:300]
+        if not text:
+            return
+        cfg = am.load_config(self.config_path, allow_empty=True)
+        store = am.Store(cfg.db_path)
+        try:
+            store.add_event(time.time(), server or "панель", "tune", "донастройка", text)
+            store.commit()
+        finally:
+            store.db.close()
+
     def appearance(self, payload: dict) -> dict:
         """Оформление панели: анимации и GeoIP. Меняет только раздел appearance в servers.yaml."""
         raw = read_raw(self.config_path)

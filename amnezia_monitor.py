@@ -1008,10 +1008,16 @@ READ_ONLY_COMMANDS = {
 }
 DNS_TAIL_LINES = 3000
 # Белый список: любая команда, не начинающаяся с этих префиксов, будет отклонена.
-_ALLOWED_RE = re.compile(r"^(cat /proc/|head -1 /proc/stat(; sleep 1; head -1 /proc/stat)?$|nproc$|"
-                         r"ping -c 2 -W 2 [A-Za-z0-9.:\[\]\-]+$|"
-                         r"(sudo -n )?docker (ps|exec \S+ sh -c '(awg|wg|cat|tail) )"
-                         r"|(sudo -n )?docker logs --tail \d+ [\w.-]+$)")
+_ALLOWED_RE = re.compile(
+    r"^(cat /proc/|head -1 /proc/stat(; sleep 1; head -1 /proc/stat)?$|nproc$|"
+    r"ping -c 2 -W 2 [A-Za-z0-9.:\[\]\-]+$|"
+    r"(sudo -n )?docker (ps|exec \S+ sh -c '(awg|wg|cat|tail) )|"
+    r"(sudo -n )?docker inspect -f '\{\{\.State\.Pid\}\}' [A-Za-z0-9][A-Za-z0-9_.-]{0,63}$|"
+    r"(sudo -n )?docker logs --tail \d+ [\w.-]+$|"
+    r"(sudo -n )?nsenter -t [1-9][0-9]{0,9} -n conntrack -L (-o extended|-f ipv4)$|"
+    r"(sudo -n )?cat /proc/[1-9][0-9]{0,9}/net/nf_conntrack$|"
+    r"(sudo -n )?nsenter -t [1-9][0-9]{0,9} -n timeout [1-9] tcpdump -i [A-Za-z][A-Za-z0-9_.:-]{0,14} "
+    r"-n -c [1-9][0-9]{0,2} -l '(udp port 53|tcp\[13\] == 2)'$)")
 
 
 class Runner:
@@ -1223,6 +1229,50 @@ class PollResult:
     ru_flows: list = field(default_factory=list)   # публичные назначения из conntrack, только если ru_watch
     ru_watch: bool = False
     ru_error: Optional[str] = None
+    ru_note: Optional[str] = None
+    ru_method: str = ""
+    ru_install: bool = False
+    dns_capture: list = field(default_factory=list)  # tcpdump: туннельный IP и домен
+
+
+def _take_host_flows(res, runner, srv, container: str, dump: str, show: str) -> None:
+    """Снимок с хоста. Ошибки одной команды не роняют опрос."""
+    import host_flows
+    iface = ""
+    for peer in res.peers:
+        if peer.get("container") == container and host_flows.IFACE_RE.fullmatch(peer.get("iface") or ""):
+            iface = peer["iface"]
+            break
+    if not iface:
+        iface = host_flows.iface_from_dump(dump) or host_flows.iface_from_show(show) or "awg0"
+    info = host_flows.probe(runner.run, srv.docker_cmd, container, iface)
+    res.ru_method = host_flows.better(info.get("method") or "none", res.ru_method or "none")
+    note = info.get("note") or ""
+    res.ru_note = (res.ru_note + " " + note).strip() if res.ru_note else note
+    if info.get("ok"):
+        res.ru_error = None
+        res.ru_install = False
+    elif not res.ru_method or res.ru_method == "none":
+        res.ru_error = res.ru_note
+        res.ru_install = bool(info.get("install"))
+    known = ip_to_client_map(res.peers)
+    text = info.get("text") or ""
+    if text:
+        for ip, n in parse_conntrack_dns(text).items():
+            res.dns_flows.append({"client": known.get(ip) or ip, "ip": ip, "flows": n})
+        for flow in parse_conntrack_flows(text):
+            flow["client"] = known.get(flow["src"]) or flow["src"]
+            res.ru_flows.append(flow)
+    for q in host_flows.parse_tcpdump_dns(info.get("tcp_dns") or ""):
+        if ip_is_nat(q["ip"]):
+            continue
+        res.dns_capture.append(q)
+        res.dns_flows.append({"client": known.get(q["ip"]) or q["ip"], "ip": q["ip"], "flows": 1})
+    for flow in host_flows.parse_tcpdump_syn(info.get("tcp_syn") or ""):
+        if ip_is_nat(flow["src"]) or ip_is_private(flow["dst"]):
+            continue
+        flow["client"] = known.get(flow["src"]) or flow["src"]
+        res.ru_flows.append(flow)
 
 
 def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: float,
@@ -1291,23 +1341,7 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
             params = awg_params_from_sources(dump, meta if rc_m == 0 else "")
             res.awg_ifaces[c["name"]] = classify_exposure(c["type"], params)
             if ru_watch:
-                rc_c, ct, _err_c = runner.run(READ_ONLY_COMMANDS["conntrack"].format(
-                    docker=srv.docker_cmd, c=shlex.quote(c["name"])))
-                if rc_c != 0 or not (ct or "").strip():
-                    res.ru_error = ("В контейнере %s нет таблицы conntrack "
-                                    "(/proc/net/nf_conntrack и команда conntrack не ответили). "
-                                    "Пакеты на сервер не ставятся." % c["name"])
-                else:
-                    known = ip_to_client_map(res.peers)
-                    for ip, n in parse_conntrack_dns(ct).items():
-                        res.dns_flows.append({
-                            "client": known.get(ip) or ip,
-                            "ip": ip,
-                            "flows": n,
-                        })
-                    for flow in parse_conntrack_flows(ct):
-                        flow["client"] = known.get(flow["src"]) or flow["src"]
-                        res.ru_flows.append(flow)
+                _take_host_flows(res, runner, srv, c["name"], dump, meta if rc_m == 0 else "")
         res.ports = ports
         dns_c = next((c for c in res.containers if c["type"] == "dns" and c["up"]), None)
         if dns_c:
@@ -1333,7 +1367,11 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                                 "note": _DNS_NOTES["no_log"]}
             apply_dns_result(res, info)
             if ru_watch:
+                import host_flows
                 attribute_nat_dns(res.dns, res.dns_flows, now)
+                host_flows.attribute_domains(
+                    res.dns, res.dns_capture, lambda ip: ip_to_client_map(res.peers).get(ip) or ip,
+                    ip_is_nat, now)
         if hop_targets and res.ssh_ok:
             import cascade
             res.hops = cascade.collect_hops(runner, hop_targets)
@@ -1501,8 +1539,14 @@ def process(store: Store, cfg: Config, r: PollResult) -> list:
                      int(flow.get("dport") or 0), flow.get("proto") or "", int(flow.get("packets") or 0),
                      int(flow.get("bytes") or 0), ru))
             new["ru_error"] = r.ru_error
+            new["ru_note"] = r.ru_note
+            new["ru_method"] = r.ru_method
+            new["ru_install"] = bool(r.ru_install)
         else:
             new["ru_error"] = None
+            new["ru_note"] = None
+            new["ru_method"] = ""
+            new["ru_install"] = False
     else:
         new["dns_status"] = prev.get("dns_status", "no_container")
         new["dns_note"] = prev.get("dns_note")

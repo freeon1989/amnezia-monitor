@@ -71,6 +71,26 @@ html.noanim .globe-rings .arc{transition:none!important}
 .hero{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;z-index:3;
   transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 16px var(--accent-b))}
 .hero.on{opacity:1}
+/* Вкладка «Все серверы»: несколько героинь веером из тех же файлов */
+.cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none}
+.stage.cast-on .cast{display:block}
+.stage.cast-on .hero{opacity:0;animation:none}
+.cast-hero{position:absolute;bottom:0;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;
+  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 14px var(--accent-b))}
+.cast-hero.on{opacity:1}
+.cast-hero:nth-child(2){animation-delay:.7s}
+.cast-hero:nth-child(3){animation-delay:1.4s}
+.cast-hero:nth-child(4){animation-delay:2.1s}
+.cast[data-n="1"] .cast-hero:nth-child(1){left:12%;width:76%;height:100%;z-index:3}
+.cast[data-n="2"] .cast-hero:nth-child(1){left:0;width:56%;height:94%;z-index:2}
+.cast[data-n="2"] .cast-hero:nth-child(2){right:0;width:58%;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(1){left:-4%;width:44%;height:88%;z-index:1}
+.cast[data-n="3"] .cast-hero:nth-child(2){left:28%;width:48%;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(3){right:-4%;width:44%;height:90%;z-index:2}
+.cast[data-n="4"] .cast-hero:nth-child(1){left:-8%;width:38%;height:84%;z-index:1}
+.cast[data-n="4"] .cast-hero:nth-child(2){left:14%;width:40%;height:96%;z-index:3}
+.cast[data-n="4"] .cast-hero:nth-child(3){left:40%;width:40%;height:100%;z-index:4}
+.cast[data-n="4"] .cast-hero:nth-child(4){right:-8%;width:38%;height:88%;z-index:2}
 
 .stage-flag{position:absolute;right:16px;top:16px;width:68px;height:51px;border-radius:9px;object-fit:cover;z-index:4;opacity:0;transition:opacity .7s;
   box-shadow:0 0 0 1px rgba(255,255,255,.25),0 0 22px var(--glow)}
@@ -286,6 +306,10 @@ html.noanim .petals{display:none}
 .tab .role-mini{font-size:10px;color:var(--accent2);margin-left:6px}
 #cascadeBox{margin-bottom:16px}
 #cascadeBox[hidden]{display:none}
+.tune-back{position:fixed;inset:0;background:rgba(5,3,16,.72);z-index:40;display:flex;justify-content:center;padding:28px 12px;overflow:auto}
+.tune-back[hidden]{display:none}
+.tune-box{width:min(760px,100%)}
+.tune-item{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:13px}
 @media (max-width:1380px){.row2{grid-template-columns:300px 1fr}.set-grid{grid-template-columns:1fr}}
 @media (max-width:1240px){.row4{grid-template-columns:1fr}}
 @media (max-width:1100px){.app{grid-template-columns:1fr}.stage{order:-1;position:sticky;top:0;z-index:5;width:100%;height:min(48vh,520px);min-height:240px;margin-bottom:14px}.row4{grid-template-columns:1.25fr 1fr}}
@@ -318,6 +342,7 @@ html.noanim .petals{display:none}
   </section>
   <nav class="tabs" id="tabs"></nav>
   <section class="card" id="homeBoard" hidden></section>
+  <div id="tuneBack" class="tune-back" hidden></div>
   <div id="srvBody" class="xfade">
   <div class="srvhead" id="srvhead"></div>
   <section class="grid kpis" id="kpis"></section>
@@ -349,6 +374,7 @@ html.noanim .petals{display:none}
   </div>
   <img class="stage-flag" id="stFlag" alt="">
   <img class="hero" id="heroA" alt=""><img class="hero" id="heroB" alt="">
+  <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
   <div class="stage-load" id="stageLoad"></div>
   <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
 </aside>
@@ -359,7 +385,10 @@ const STATIC = window.__DATA__ || null;
 const META = window.__META__ || {};
 let view = (META.settings && (location.hash==="#settings" || META.first_run)) ? "settings" : "dash";
 const REFRESH_MS = 15000;
+const ALL = "__all__";
 let servers = [], cascade = null, overview = null, current = (location.hash==="#settings"? null : decodeURIComponent(location.hash.slice(1))) || null, detail = null, dnsUser = null, dnsMode = "client", dnsSort = "n", dnsFilter = "", dnsPick = null, homeDnsQ = "", lastLoad = 0;
+function rememberTab(name){ try{ localStorage.setItem("amnezia.tab", name||""); }catch(e){} }
+function savedTab(){ try{ return localStorage.getItem("amnezia.tab")||""; }catch(e){ return ""; } }
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -380,40 +409,102 @@ const lvl = (v, w, b) => v==null? "" : v>=b? "bad" : v>=w? "warn" : "ok";
 const DEFAULT_THEME = {key:"default", country:"", country_name:"", source:"none", flag:null,
   heroine:"/theme/heroines/heroine_default.webp", background:"/theme/backgrounds/bg_default.webp", accent:"#a855f7", accent2:"#22d3ee", glow:"rgba(168,85,247,.55)"};
 const SRC_TEXT = {manual:"выбрана вручную", name:"по названию", geoip:"по IP (GeoIP)"};
-let curTheme = null, heroTurn = 0, bgTurn = 0, gfTurn = 0, flagTimer = null;
+let curTheme = null, heroTurn = 0, bgTurn = 0, gfTurn = 0, flagTimer = null, castTimer = null, bgCycle = [], bgIndex = 0;
 function rgba(hex, a){ const m=/^#?([0-9a-f]{6})$/i.exec(hex||""); if(!m) return `rgba(168,85,247,${a})`;
   const n=parseInt(m[1],16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
 function themeOf(name){ const s=servers.find(x=>x.name===name); return (s && s.theme) || DEFAULT_THEME; }
 function flagImg(t, cls){ return t && t.flag ? `<img class="${cls||""}" src="${esc(t.flag)}" alt="${esc(t.country_name||"")}" onerror="this.style.visibility='hidden'">`
   : `<span class="${cls||""} ph">🌐</span>`; }
-function applyTheme(t){
-  t = t || DEFAULT_THEME;
-  const sig = t.key+"|"+(t.flag||"")+"|"+t.accent;
-  if(curTheme===sig) return; curTheme = sig;
+function paintChrome(t){
   const r = document.documentElement.style;
   r.setProperty("--accent", t.accent); r.setProperty("--accent2", t.accent2); r.setProperty("--glow", t.glow);
   r.setProperty("--accent-a", rgba(t.accent,.22)); r.setProperty("--accent-b", rgba(t.accent,.45));
+  const bgs=[$("bgA"),$("bgB")], bn=bgs[bgTurn^1], bp=bgs[bgTurn], bgUrl=t.background||"/theme/backgrounds/bg_"+t.key+".webp";
+  const showBg=()=>{ bn.classList.add("on"); bp.classList.remove("on"); bgTurn^=1; };
+  if(bn.getAttribute("src")===bgUrl && bn.complete) showBg();
+  else { bn.onload=showBg; bn.onerror=()=>{}; bn.src=bgUrl; }
+}
+function paintGlobeFlag(t){
+  const gfs=[$("gfA"),$("gfB")], gn=gfs[gfTurn^1], gp=gfs[gfTurn];
+  if(!t || !t.flag){ gp.classList.remove("on"); gn.classList.remove("on"); return; }
+  const showF=()=>{ gn.classList.add("on"); gp.classList.remove("on"); gfTurn^=1; };
+  if(gn.getAttribute("src")===t.flag && gn.complete) showF();
+  else { gn.onload=showF; gn.onerror=()=>gn.classList.remove("on"); gn.src=t.flag; }
+}
+function stageThemes(){
+  const out=[], seen=new Set();
+  for(const s of servers){
+    const t = s.theme || DEFAULT_THEME;
+    const src = t.heroine || DEFAULT_THEME.heroine;
+    if(seen.has(src)) continue;
+    seen.add(src); out.push(t);
+    if(out.length>=4) break;
+  }
+  const real = out.filter(t => t.key && t.key!=="default");
+  return (real.length? real : out).slice(0,4);
+}
+function clearStageLoad(){
+  const rc=$("ringCpu"), rm=$("ringMem"), lab=$("stageLoad"), g=$("rings");
+  if(rc){ rc.style.strokeDasharray="0 100"; rm.style.strokeDasharray="0 100"; }
+  if(lab) lab.textContent="";
+  if(g) g.classList.remove("down");
+}
+function armCastCycle(){
+  if(castTimer) return;
+  if(current!==ALL || bgCycle.length<2) return;
+  if(document.documentElement.classList.contains("noanim")) return;
+  castTimer=setInterval(()=>{
+    if(current!==ALL || document.documentElement.classList.contains("noanim") || bgCycle.length<2) return;
+    bgIndex=(bgIndex+1)%bgCycle.length;
+    paintChrome(bgCycle[bgIndex]);
+    paintGlobeFlag(bgCycle[bgIndex]);
+  }, 9000);
+}
+function applyCast(themes){
+  themes = (themes && themes.length ? themes : [DEFAULT_THEME]).slice(0,4);
+  const sig = "cast|"+themes.map(t=>t.heroine).join("|");
+  const same = curTheme===sig;
+  curTheme = sig;
+  $("stage").classList.add("cast-on");
+  $("heroA").classList.remove("on"); $("heroB").classList.remove("on");
+  const box=$("cast"); box.dataset.n=String(themes.length);
+  const imgs=[...box.querySelectorAll(".cast-hero")];
+  themes.forEach((t,i)=>{
+    const img=imgs[i];
+    img.hidden=false; img.classList.add("on"); img.alt=t.country_name||"";
+    if(img.getAttribute("src")!==t.heroine) img.src=t.heroine;
+  });
+  for(let i=themes.length;i<imgs.length;i++){ imgs[i].classList.remove("on"); imgs[i].hidden=true; }
+  const names=[...new Set(themes.map(t=>t.country_name).filter(Boolean))];
+  $("capName").textContent="Все серверы";
+  $("capSub").textContent=names.length? names.join(" · ") : "neon latex";
+  $("stFlag").classList.remove("on");
+  clearStageLoad();
+  bgCycle=themes;
+  if(!same){
+    clearInterval(castTimer); castTimer=null; bgIndex=0;
+    paintChrome(themes[0]); paintGlobeFlag(themes[0]);
+  }
+  armCastCycle();
+}
+function applyTheme(t){
+  t = t || DEFAULT_THEME;
+  const sig = t.key+"|"+(t.flag||"")+"|"+t.accent;
+  const stage=$("stage");
+  if(curTheme===sig && stage && !stage.classList.contains("cast-on")) return;
+  curTheme = sig;
+  if(stage) stage.classList.remove("cast-on");
+  clearInterval(castTimer); castTimer=null; bgCycle=[];
+  paintChrome(t);
   // героиня: две картинки, новая проявляется поверх старой (crossfade)
   const imgs=[$("heroA"),$("heroB")], next=imgs[heroTurn^1], prev=imgs[heroTurn];
   const show=()=>{ next.classList.add("on"); prev.classList.remove("on"); heroTurn^=1; };
   if(next.getAttribute("src")===t.heroine && next.complete) show();
   else { next.onload=show; next.onerror=()=>{ prev.classList.remove("on"); }; next.src=t.heroine; }
-  // фон: город страны, тоже crossfade; медленный «Ken Burns» — CSS-анимация (выключается вместе с анимациями)
-  const bgs=[$("bgA"),$("bgB")], bn=bgs[bgTurn^1], bp=bgs[bgTurn], bgUrl=t.background||"/theme/backgrounds/bg_"+t.key+".webp";
-  const showBg=()=>{ bn.classList.add("on"); bp.classList.remove("on"); bgTurn^=1; };
-  if(bn.getAttribute("src")===bgUrl && bn.complete) showBg();
-  else { bn.onload=showBg; bn.onerror=()=>{}; bn.src=bgUrl; }
   const f=$("stFlag"); f.classList.remove("on"); clearTimeout(flagTimer);
   if(t.flag) flagTimer=setTimeout(()=>{ f.onload=()=>f.classList.add("on"); f.src=t.flag; if(f.complete && f.naturalWidth) f.classList.add("on"); }, 350);
   else { f.removeAttribute("src"); }
-  // флаг в круге за героиней: мягкий, с кроссфейдом; без страны — нейтральный круг
-  const gfs=[$("gfA"),$("gfB")], gn=gfs[gfTurn^1], gp=gfs[gfTurn];
-  if(!t.flag){ gp.classList.remove("on"); gn.classList.remove("on"); }
-  else {
-    const showF=()=>{ gn.classList.add("on"); gp.classList.remove("on"); gfTurn^=1; };
-    if(gn.getAttribute("src")===t.flag && gn.complete) showF();
-    else { gn.onload=showF; gn.onerror=()=>gn.classList.remove("on"); gn.src=t.flag; }
-  }
+  paintGlobeFlag(t);
   $("capName").textContent = t.country_name || "Amnezia";
   $("capSub").textContent = t.country_name ? "сервер · "+t.country.toUpperCase() : "neon latex";
 }
@@ -444,6 +535,8 @@ function setStageLoad(c){
 function setAnim(on, persist){
   document.documentElement.classList.toggle("noanim", !on);
   $("animBtn").classList.toggle("on", on); $("animBtn").setAttribute("aria-pressed", on? "true":"false");
+  if(!on){ clearInterval(castTimer); castTimer=null; }
+  else if(current===ALL) armCastCycle();
   if(persist && META.settings && !STATIC){
     api("POST","/api/appearance",{animations:on}).then(j=>{ if(S){ S.appearance=j.appearance; if(view==="settings") renderSettings(); } }).catch(()=>{});
   }
@@ -465,10 +558,19 @@ async function load(){
         getJSON("/api/servers"), getJSON("/api/cascade").catch(()=>null), getJSON("/api/overview").catch(()=>null)]);
       servers = sv; cascade = cas; overview = ov;
     }
-    if(!current || !servers.find(s=>s.name===current)) current = servers.length? servers[0].name : null;
-    renderTabs(); renderHome(); renderCascade(); applyTheme(current? themeOf(current) : DEFAULT_THEME);
-    if(!servers.length){ renderNoServers(); }
+    if(!current){
+      const saved = savedTab();
+      if(saved===ALL || servers.some(s=>s.name===saved)) current = saved;
+    }
+    if(current!==ALL && (!current || !servers.find(s=>s.name===current))) current = servers.length? servers[0].name : null;
+    renderTabs(); renderHome(); renderCascade();
+    if(current===ALL) applyCast(stageThemes());
+    else applyTheme(current ? themeOf(current) : DEFAULT_THEME);
+    const body = $("srvBody");
+    if(current===ALL){ if(body) body.hidden = true; }
+    else if(!servers.length){ if(body) body.hidden = false; renderNoServers(); }
     else if(current){
+      if(body) body.hidden = false;
       detail = STATIC ? STATIC.details[current] : await getJSON("/api/server?name="+encodeURIComponent(current));
       renderDetail();
       try{ await loadBlocks(); }catch(e){ $("blk").innerHTML=`<div class="empty">не удалось загрузить проверку блокировок</div>`; }
@@ -484,10 +586,10 @@ function tick(){
 }
 function select(name){
   if(name===current) return;
-  current=name; dnsUser=null; dnsMode="client"; dnsSort="n"; dnsFilter=""; dnsPick=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
-  applyTheme(themeOf(name)); renderTabs();
-  $("srvBody").classList.add("out");
-  load().finally(()=>$("srvBody").classList.remove("out"));
+  current=name; rememberTab(name); dnsUser=null; dnsMode="client"; dnsSort="n"; dnsFilter=""; dnsPick=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
+  if(name!==ALL) applyTheme(themeOf(name)); renderTabs();
+  const body=$("srvBody"); if(body) body.classList.add("out");
+  load().finally(()=>{ if(body) body.classList.remove("out"); });
 }
 
 
@@ -549,7 +651,8 @@ const HOME_KIND = {handshake:"handshake", connect:"подключение", dns:
 function renderHome(){
   const box = $("homeBoard");
   if(!box) return;
-  if(!overview || !servers.length){ box.hidden = true; box.innerHTML = ""; return; }
+  if(current!==ALL){ box.hidden = true; box.innerHTML = ""; return; }
+  if(!overview){ box.hidden = false; box.innerHTML = `<div class="empty">Сводка ещё не загрузилась.</div>`; return; }
   box.hidden = false;
   const c = overview.correlation || {};
   const span = Math.max(1, (c.now||0) - (c.since||0));
@@ -579,7 +682,14 @@ function renderHome(){
       <span class="when">${c.last_ts?ddhhmm(c.last_ts):"—"}</span>
       <div class="who">${tops}</div></div>`;
   }).join("");
-  const ruErr = (ru.errors||[]).map(e => `<div class="note"><b>${esc(e.server)}.</b> ${esc(e.error)}</div>`).join("");
+  const ruErr = (ru.errors||[]).map(e => {
+    const text = e.note || e.error || "";
+    if(!text && !e.install) return "";
+    const btn = (e.install && META.settings && !STATIC) ? `<div class="actions"><button type="button" class="btn sm ru-install" data-name="${esc(e.server)}">Установить conntrack на сервер</button></div>` : "";
+    return `<div class="note"><b>${esc(e.server)}.</b> ${esc(text)}${btn}</div>`;
+  }).join("");
+  const sum = servers.map(s => `<button type="button" class="tab home-jump" data-n="${esc(s.name)}">${esc(s.name)} ${expBadge(s)}</button>`).join("");
+  const tuneBtn = (META.settings && !STATIC) ? `<div class="actions"><button type="button" class="btn sm" id="tuneOpen">Донастроить все серверы</button></div>` : "";
   const ruBtns = (META.settings && !STATIC) ? `<div class="actions">
       <button type="button" class="btn sm" id="ruToggle">${ru.enabled?"Выключить наблюдение":"Следить за российским трафиком"}</button>
       <button type="button" class="btn sm ghost" id="ruList">${ru.list_ready?"Обновить список сетей РФ":"Скачать список сетей РФ"}</button>
@@ -598,7 +708,9 @@ function renderHome(){
     const doms = (u.top||[]).map(d => `<div class="whoitem"><b>${esc(d.domain)}</b><span>${d.n}</span><span class="when">${d.last_ts?ddhhmm(d.last_ts):"—"}</span></div>`).join("");
     return `<details class="home-sec"><summary><b>${esc(u.client||"без имени")}</b> ${tag} <span style="color:var(--dim)">${esc(u.server||"")} · ${u.total} · ${when}</span></summary>${doms||`<div class="empty">нет доменов</div>`}</details>`;
   }).join("") : `<div class="empty">${(dns.off||[]).length && !(dns.clients||[]).length ? "Журналов с запросами нет." : "Нет строк по этому фильтру."}</div>`;
-  box.innerHTML = `<h3 style="margin:0 0 8px"><span>Все серверы</span><span class="legend">обфускация — на вкладке сервера</span></h3>
+  box.innerHTML = `<h3 style="margin:0 0 8px"><span>Все серверы</span><span class="legend">сводка, шкала, DNS и российский трафик</span></h3>
+    ${tuneBtn}
+    <div class="home-sec"><h3>Серверы</h3><div style="display:flex;flex-wrap:wrap;gap:8px">${sum || `<div class="empty">Серверов нет.</div>`}</div></div>
     <div class="home-sec"><h3>Блокировки и клиенты</h3>${(c.blocks||[]).length? `<div class="tl">${rows.join("")}</div>` : `<div class="empty">Проверок блокировок за сутки нет. Они не запускаются сами.</div>`}
       ${calls? `<div class="msg" style="border:1px solid var(--accent-b);background:var(--accent-a);margin-top:8px">${calls}</div>`:""}
       <p style="color:var(--dim);font-size:12px;margin:8px 0 0">${esc(c.note||"")}</p></div>
@@ -618,13 +730,16 @@ function renderHome(){
   const inp = $("homeDnsQ");
   if(inp) inp.oninput = () => { homeDnsQ = inp.value; renderHome(); const n=$("homeDnsQ"); if(n){ n.focus(); const p=n.value.length; try{ n.setSelectionRange(p,p);}catch(e){} } };
   box.querySelectorAll(".home-dns-on").forEach(btn => btn.onclick = () => homeDnsEnable(btn.dataset.name));
+  box.querySelectorAll(".home-jump").forEach(btn => btn.onclick = () => select(btn.dataset.n));
+  box.querySelectorAll(".ru-install").forEach(btn => btn.onclick = () => homeRuInstall(btn.dataset.name));
   const rt = $("ruToggle"); if(rt) rt.onclick = () => homeRu(!ru.enabled);
   const rl = $("ruList"); if(rl) rl.onclick = () => homeRuList();
+  const tune = $("tuneOpen"); if(tune) tune.onclick = () => tuneOpen();
 }
 async function homeRu(enabled){
   if(!META.settings) return;
   const ask = enabled
-    ? "Включить снимки conntrack? Монитор будет только читать таблицу соединений в контейнере AmneziaWG. Конфиг VPN не меняется."
+    ? "Включить снимки соединений? Монитор будет только читать таблицу с хоста, в сетевом пространстве контейнера. Конфиг VPN не меняется."
     : "Выключить наблюдение за российским трафиком?";
   if(!confirm(ask)) return;
   try{ await api("POST", "/api/ru-watch", {enabled}); lastLoad = 0; await load(); }
@@ -636,6 +751,65 @@ async function homeRuList(){
   try{ const j = await api("POST", "/api/ru-list", {action:"download"}); alert("Загружено сетей: "+(j.networks||0)); lastLoad = 0; await load(); }
   catch(e){ alert(String(e.message||e)); }
 }
+async function homeRuInstall(name){
+  if(!name || !META.settings) return;
+  if(!confirm("На сервере «"+name+"» будет выполнена только установка пакета conntrack (apt-get, dnf, yum или apk). Конфиг VPN, NAT и контейнеры не меняются и не перезапускаются.")) return;
+  try{ await api("POST", "/api/ru-install", {name}); alert("Готово. Следующий опрос прочитает таблицу с хоста."); lastLoad = 0; await load(); }
+  catch(e){ alert(String(e.message||e)); }
+}
+function tuneChecks(root){
+  const servers = {}, global = [];
+  root.querySelectorAll("input[data-scope=server]:checked").forEach(el => {
+    (servers[el.dataset.server] = servers[el.dataset.server] || []).push(el.dataset.item);
+  });
+  root.querySelectorAll("input[data-scope=global]:checked").forEach(el => global.push(el.dataset.item));
+  return {servers, global};
+}
+function tuneHtml(plan){
+  const srv = (plan.servers||[]).map(s => {
+    if(!s.reachable) return `<div class="note"><b>${esc(s.name)}.</b> ${esc(s.error||"недоступен")}. Пункты для него не предлагаются.</div>`;
+    const items = (s.items||[]).map(it => `<label class="tune-item"><input type="checkbox" data-scope="server" data-server="${esc(s.name)}" data-item="${esc(it.id)}" ${it.needed?"checked":""}> <span><b>${esc(it.title)}</b><br><span style="color:var(--dim)">${esc(it.detail||"")}</span></span></label>`).join("");
+    return `<div class="home-sec"><h3>${esc(s.name)}</h3>${s.error? `<p style="color:var(--dim);font-size:12px">${esc(s.error)}</p>`:""}${items}</div>`;
+  }).join("");
+  const glob = (plan.global||[]).map(it => `<label class="tune-item"><input type="checkbox" data-scope="global" data-item="${esc(it.id)}" ${it.needed?"checked":""}> <span><b>${esc(it.title)}</b><br><span style="color:var(--dim)">${esc(it.detail||"")}</span></span></label>`).join("");
+  return `<section class="card tune-box"><h3><span>Донастроить все серверы</span></h3>
+    <p style="color:var(--dim);font-size:12px">Сначала только чтение. Ниже — что будет сделано, если оставить галочку. Конфиг VPN, ключи и NAT не меняются. VPN-контейнеры не перезапускаются. Журнал DNS перезапускает только контейнер DNS, и только если его настройка реально изменилась.</p>
+    ${glob}${srv}
+    <div class="actions"><button type="button" class="btn sm" id="tuneGo">Выполнить отмеченное</button> <button type="button" class="btn sm ghost" id="tuneClose">Закрыть</button></div>
+    <div id="tuneOut"></div></section>`;
+}
+async function tuneOpen(){
+  if(!META.settings) return;
+  const back = $("tuneBack");
+  back.hidden = false;
+  back.innerHTML = `<section class="card tune-box"><p>Диагностика, только чтение…</p></section>`;
+  try{
+    const plan = await api("POST", "/api/tune/diagnose", {});
+    back.innerHTML = tuneHtml(plan);
+    $("tuneClose").onclick = () => { back.hidden = true; back.innerHTML = ""; };
+    $("tuneGo").onclick = () => tuneGo(back);
+  }catch(e){
+    back.innerHTML = `<section class="card tune-box"><p>${esc(e.message||e)}</p><button type="button" class="btn sm" id="tuneClose">Закрыть</button></section>`;
+    $("tuneClose").onclick = () => { back.hidden = true; back.innerHTML = ""; };
+  }
+}
+async function tuneGo(back){
+  const choice = tuneChecks(back);
+  const n = Object.values(choice.servers).reduce((a,b)=>a+b.length,0) + choice.global.length;
+  if(!n){ alert("Ничего не отмечено."); return; }
+  if(!confirm("Выполнить отмеченные пункты? Уже настроенное будет пропущено. Конфиг VPN не меняется.")) return;
+  const out = $("tuneOut");
+  if(out) out.innerHTML = `<p>Выполняется…</p>`;
+  try{
+    const j = await api("POST", "/api/tune/apply", choice);
+    const lines = (j.results||[]).map(r => {
+      const st = r.status==="ok" ? "готово" : r.status==="skip" ? "пропуск" : "ошибка";
+      return `<div class="note"><b>${esc(r.server||"панель")} · ${esc(r.title)}:</b> ${esc(st)}${r.error? " — "+esc(r.error):""}</div>`;
+    }).join("");
+    if(out) out.innerHTML = lines || `<div class="empty">Нечего выполнять.</div>`;
+    lastLoad = 0; await load();
+  }catch(e){ if(out) out.innerHTML = `<div class="note">${esc(e.message||e)}</div>`; }
+}
 async function homeDnsEnable(name){
   if(!name || !META.settings) return;
   if(!confirm("Включить журнал DNS на «"+name+"»? Он хранит домены около 24 часов. VPN и каскад не перезапускаются.")) return;
@@ -646,7 +820,8 @@ async function homeDnsEnable(name){
   }catch(e){ alert(String(e.message||e)); }
 }
 function renderTabs(){
-  $("tabs").innerHTML = servers.map(s=>{
+  const all = `<button class="tab ${current===ALL?"active":""}" data-n="${ALL}"><span class="fl">∑</span><span><div class="nm">Все серверы</div><div class="sub">сводка</div></span></button>`;
+  $("tabs").innerHTML = all + servers.map(s=>{
     let sub = s.status==="nodata" ? "нет данных" : s.status==="down" ? "недоступен" :
       `${s.peers_online??0}/${s.peers_total??0} онлайн · ${s.tcp_ms!=null?Math.round(s.tcp_ms)+" мс":"—"}`;
     if(s.block && s.block.verdict==="blocked_ru") sub += " · 🚫 блокировка";
@@ -1582,7 +1757,7 @@ if(!STATIC) setInterval(load, REFRESH_MS);
 window.addEventListener("hashchange", ()=>{
   if(location.hash==="#settings"){ if(META.settings && view!=="settings") showView("settings"); return; }
   const h=decodeURIComponent(location.hash.slice(1)); if(view==="settings") return;
-  if(h && h!==current){ current=h; load(); } });
+  if(h && h!==current){ current=h; rememberTab(h); load(); } });
 </script>
 </body>
 </html>

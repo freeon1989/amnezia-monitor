@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,8 +41,11 @@ import org.amnezia.monitor.data.HostKeyMismatch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import org.amnezia.monitor.HomeUi
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.blockLabel
@@ -148,6 +155,38 @@ fun HomeScreen(
                             color = Muted,
                             modifier = Modifier.padding(8.dp),
                         )
+                    }
+                }
+                if (home.hasEndpoint && home.servers.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Все серверы",
+                                color = TextMain,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            val keys = home.servers.map { it.theme?.key ?: "default" }
+                                .distinct()
+                                .filter { it != "default" }
+                                .ifEmpty { listOf("default") }
+                                .take(4)
+                            Box(Modifier.fillMaxWidth().height(112.dp)) {
+                                keys.forEachIndexed { i, key ->
+                                    Image(
+                                        painterResource(heroineRes(key)),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.BottomCenter,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .offset(x = (i * 64).dp)
+                                            .height(112.dp)
+                                            .zIndex((keys.size - i).toFloat()),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 home.ruNote?.let { note ->
