@@ -200,6 +200,7 @@ private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -
                         "plain" -> "без обфускации" to Amber
                         "headers" -> "handshake как WG" to Amber
                         "awg" -> "AWG" to Green
+                        "protected" -> "AWG (защита заголовков)" to Green
                         "unknown" -> "не прочиталось" to Muted
                         else -> null
                     }

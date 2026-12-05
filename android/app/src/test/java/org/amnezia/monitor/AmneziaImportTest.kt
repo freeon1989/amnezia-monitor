@@ -131,6 +131,26 @@ class AmneziaImportTest {
         assertFalse(awg.second.contains("111"))
         val wg = ProcParse.exposure("wireguard", "wg0\t$secret\tPUB\t51820\toff", "")
         assertEquals("plain", wg.first)
+        val freshKey = "HEADER-SECRET-PLACEHOLDER"
+        val fresh = """
+            [Interface]
+            PrivateKey = $secret
+            Jc = 4
+            S1 = 12
+            S3 = 12
+            S4 = 12
+            H1 = 1
+            H2 = 2
+            H3 = 3
+            H4 = 4
+            HeaderProtectionKey = $freshKey
+            RandomTrailers = on
+        """.trimIndent()
+        val protected = ProcParse.exposure("awg", "", "\n" + ProcParse.AWG_SPLIT + "\n" + fresh)
+        assertEquals("protected", protected.first)
+        assertFalse(protected.second.contains(freshKey))
+        assertFalse(protected.second.contains(secret))
+        assertTrue(protected.second.contains("норма"))
     }
 
     @Test

@@ -195,7 +195,7 @@ def api_servers(store, cfg=None, now: Optional[float] = None) -> list:
     return cascade.annotate_servers(out, cfg)
 
 
-_EXP_RANK = {"plain": 0, "headers": 1, "unknown": 2, "awg": 3}
+_EXP_RANK = {"plain": 0, "headers": 1, "unknown": 2, "awg": 3, "protected": 4}
 NAT_NOTE = (
     "Журнал DNS видит запросы уже после NAT: источники — 127.0.0.1 или адреса docker 172.x, "
     "а не туннельные IP клиентов. Unbound в amnezia-dns не знает, чей это пир, и сопоставление "

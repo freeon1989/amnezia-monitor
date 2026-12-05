@@ -359,6 +359,31 @@ class ExposureAndCorrelation(unittest.TestCase):
         self.assertTrue(hidden.get("_headers_omitted"))
         self.assertEqual(am.classify_exposure("awg", hidden)["exposure"], "plain")
         self.assertEqual(am.classify_exposure("awg", {"jc": 4, "s1": 0, "s2": 0, "_headers_omitted": True})["exposure"], "headers")
+        fresh_key = "HEADER-SECRET-PLACEHOLDER"
+        fresh = "\n".join([
+            "[Interface]",
+            "PrivateKey = %s" % self.SECRET,
+            "Jc = 4", "Jmin = 10", "Jmax = 50",
+            "S1 = 12", "S2 = 12", "S3 = 12", "S4 = 12",
+            "H1 = 1", "H2 = 2", "H3 = 3", "H4 = 4",
+            "HeaderProtectionKey = %s" % fresh_key,
+            "RekeyAfterTime = 100-120",
+            "RandomTrailers = on",
+            "DisableCookies = on",
+            "PersistentKeepalive = 25-35",
+        ])
+        parsed_fresh = am.parse_awg_conf(fresh)
+        self.assertNotIn(fresh_key, repr(parsed_fresh))
+        self.assertNotIn(self.SECRET, repr(parsed_fresh))
+        self.assertTrue(parsed_fresh.get("_header_protection"))
+        verdict = am.classify_exposure("awg", parsed_fresh)
+        self.assertEqual(verdict["exposure"], "protected")
+        self.assertNotIn(fresh_key, repr(verdict))
+        self.assertIn("норма", verdict["note"])
+        show_fresh = "interface: awg0\n  header protection key: %s\n  jc: 4\n  s3: 12\n" % fresh_key
+        shown_fresh = am.parse_awg_show(show_fresh)
+        self.assertNotIn(fresh_key, repr(shown_fresh))
+        self.assertEqual(am.classify_exposure("awg", shown_fresh)["exposure"], "protected")
         self.assertEqual(am.classify_exposure("wireguard", {})["exposure"], "plain")
         self.assertEqual(am.classify_exposure("awg", {})["exposure"], "unknown")
         meta = show + am._AWG_SPLIT + "\n" + conf

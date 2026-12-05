@@ -267,8 +267,12 @@ private fun UserCard(u: UserRow) {
                             color = Amber,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                    } else if (u.exposure == "awg") {
-                        Text("AWG", color = Green, style = MaterialTheme.typography.labelSmall)
+                    } else if (u.exposure == "awg" || u.exposure == "protected") {
+                        Text(
+                            if (u.exposure == "protected") "AWG (защита заголовков)" else "AWG",
+                            color = Green,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                     val sub = listOfNotNull(u.container, u.endpoint, u.pubkey).joinToString(" · ")
                     if (sub.isNotBlank()) Text(sub, color = Muted, style = MaterialTheme.typography.labelSmall)

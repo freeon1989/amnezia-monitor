@@ -537,6 +537,7 @@ function expBadge(s){
     plain: ["без обфускации", ""],
     headers: ["handshake как WG", ""],
     awg: ["AWG", "ok"],
+    protected: ["AWG (защита заголовков)", "ok"],
     unknown: ["не прочиталось", "dim"],
   };
   const x = map[s && s.exposure];
@@ -710,7 +711,8 @@ function renderDetail(){
       const pd=(u.down_24h/maxU*100).toFixed(1), pu=(u.up_24h/maxU*100).toFixed(1);
       const exp = u.exposure==="plain" ? `<div class="pill-awg" title="${esc(u.exposure_note||"")}">без обфускации</div>`
         : u.exposure==="headers" ? `<div class="pill-awg" title="${esc(u.exposure_note||"")}">handshake как WG</div>`
-        : u.exposure==="awg" ? `<div class="pill-awg ok" title="${esc(u.exposure_note||"")}">AWG</div>` : "";
+        : u.exposure==="awg" ? `<div class="pill-awg ok" title="${esc(u.exposure_note||"")}">AWG</div>`
+        : u.exposure==="protected" ? `<div class="pill-awg ok" title="${esc(u.exposure_note||"")}">AWG (защита заголовков)</div>` : "";
       return `<tr><td><div class="user"><div class="avatar" style="background:${col}22;color:${col}">${ini}</div><div><div class="nm">${esc(u.client)}</div><div class="sm">${u.via_entry? "через вход «"+esc(u.via_entry)+"»": (u.tunnel? "туннель каскада": esc((u.container||"").replace("amnezia-","")))}${u.endpoint && !u.via_entry? " · "+esc(u.endpoint):""}</div>${exp}</div></div></td>
         <td>${st}</td>
         <td class="rate"><div><span class="d">↓</span> ${fmtR(u.rate_down)}</div><div><span class="u">↑</span> ${fmtR(u.rate_up)}</div></td>

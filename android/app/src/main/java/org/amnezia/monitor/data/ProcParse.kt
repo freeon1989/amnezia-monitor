@@ -388,6 +388,12 @@ object ProcParse {
                 val raw = chunk.getOrNull(i)?.trim().orEmpty()
                 if (raw.isNotEmpty() && raw != "(null)" && raw != "(none)" && key !in into) into[key] = raw
             }
+            if (!old && f.size > 20) {
+                val hk = f[20].trim()
+                if (hk.isNotEmpty() && hk != "(null)" && hk != "(none)" && !hk.equals("off", true)) into["_hp"] = "1"
+                if (f.size > 27 && f[27].trim().equals("on", true)) into["_rt"] = "1"
+                if (f.size > 28 && f[28].trim().equals("on", true)) into["_dc"] = "1"
+            }
         }
     }
 
@@ -399,7 +405,22 @@ object ProcParse {
                 saw = true
                 continue
             }
-            if ("private key" in low || "preshared key" in low || "header protection" in low) continue
+            if ("private key" in low || "preshared key" in low || "public key" in low) continue
+            if ("header protection" in low) {
+                val valPart = line.substringAfter(":", "").trim()
+                if (valPart.isNotEmpty() && !valPart.equals("(none)", true) && !valPart.equals("(null)", true) &&
+                    !valPart.equals("off", true)
+                ) into["_hp"] = "1"
+                continue
+            }
+            if (low.startsWith("random trailers:") && low.endsWith("on")) {
+                into["_rt"] = "1"
+                continue
+            }
+            if (low.contains("disable cookies:") && low.endsWith("on")) {
+                into["_dc"] = "1"
+                continue
+            }
             val m = AWG_SHOW.find(line) ?: continue
             into.putIfAbsent(m.groupValues[1].lowercase(), m.groupValues[2])
         }
@@ -409,6 +430,17 @@ object ProcParse {
     private fun readConf(text: String, into: MutableMap<String, String>) {
         for (line in text.lineSequence()) {
             if (Regex("""(?i)^\s*(PrivateKey|PresharedKey|PublicKey)\s*=""").containsMatchIn(line)) continue
+            val hk = Regex("""(?i)^\s*HeaderProtectionKey\s*=\s*(\S+)""").find(line)
+            if (hk != null) {
+                val v = hk.groupValues[1]
+                if (!v.equals("(none)", true) && !v.equals("(null)", true) && !v.equals("off", true)) into["_hp"] = "1"
+                continue
+            }
+            val flag = Regex("""(?i)^\s*(RandomTrailers|DisableCookies)\s*=\s*(\S+)""").find(line)
+            if (flag != null && flag.groupValues[2].equals("on", true)) {
+                into[if (flag.groupValues[1].equals("RandomTrailers", true)) "_rt" else "_dc"] = "1"
+                continue
+            }
             val m = AWG_CONF.find(line) ?: continue
             into.putIfAbsent(m.groupValues[1].lowercase(), m.groupValues[2])
         }
@@ -427,14 +459,20 @@ object ProcParse {
         } else {
             hasH && (1..4).all { headerDefault(params["h$it"], it) }
         }
-        val junk = listOf("jc", "s1", "s2", "s3", "s4").any { (params[it]?.toIntOrNull() ?: 0) > 0 }
+        if (params["_hp"] == "1" || params["_rt"] == "1" || params["_dc"] == "1" ||
+            listOf("s3", "s4").any { (params[it]?.toIntOrNull() ?: 0) > 0 }
+        ) {
+            return "protected" to "Новый AmneziaWG: заголовки закрыты ключом защиты (или заданы S3/S4, RandomTrailers). " +
+                "H1–H4 = 1–4 здесь норма и не значит «чистый WireGuard». Сам ключ монитор не хранит."
+        }
+        val junk = listOf("jc", "s1", "s2").any { (params[it]?.toIntOrNull() ?: 0) > 0 }
         if ((hasH || headersOmitted) && !headersDefault && hasH) {
             return "awg" to "H1–H4 на интерфейсе не равны 1–4, заголовки не как у чистого WireGuard. " +
                 "Клиент с другими H1–H4 сессию не установит. Свой Jc клиента по SSH не виден."
         }
         if (headersDefault && junk) {
-            return "headers" to "Заголовки handshake как у WireGuard (H1–H4 = 1–4). Мусор Jc/S1/S2 есть, " +
-                "но DPI часто узнаёт сам handshake. Параметры общие на интерфейс, не на клиента."
+            return "headers" to "Старый AmneziaWG без защиты заголовков: H1–H4 = 1–4. Мусор Jc/S1/S2 есть, " +
+                "но сам handshake DPI часто узнаёт. Параметры общие на интерфейс, не на клиента."
         }
         if (headersDefault) {
             return "plain" to "Обфускации нет: H1–H4 = 1–4, Jc и S1/S2 нулевые или не заданы. " +

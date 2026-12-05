@@ -490,6 +490,14 @@ def _take_awg_fields(fields: list) -> dict:
             num = _awg_int(raw)
             if num is not None:
                 out[key] = num
+    if not old and len(fields) > 20:
+        key = str(fields[20]).strip()
+        if key and key.lower() not in ("(null)", "(none)", "off"):
+            out["_header_protection"] = True
+        if len(fields) > 27 and str(fields[27]).strip().lower() == "on":
+            out["_random_trailers"] = True
+        if len(fields) > 28 and str(fields[28]).strip().lower() == "on":
+            out["_disable_cookies"] = True
     return out
 
 
@@ -522,7 +530,18 @@ def parse_awg_show(text: str) -> dict:
         if low.startswith("interface:"):
             saw_iface = True
             continue
-        if any(k in low for k in ("private key", "preshared key", "header protection", "public key")):
+        if any(k in low for k in ("private key", "preshared key", "public key")):
+            continue
+        if "header protection" in low:
+            val = line.split(":", 1)[-1].strip() if ":" in line else ""
+            if val and val.lower() not in ("(none)", "(null)", "off"):
+                params["_header_protection"] = True
+            continue
+        if low.startswith("random trailers:") and low.endswith("on"):
+            params["_random_trailers"] = True
+            continue
+        if "disable cookies:" in low and low.endswith("on"):
+            params["_disable_cookies"] = True
             continue
         m = _AWG_SHOW_RE.match(line)
         if not m:
@@ -545,6 +564,15 @@ def parse_awg_conf(text: str) -> dict:
     params = {}
     for line in (text or "").splitlines():
         if re.match(r"\s*(PrivateKey|PresharedKey|PublicKey)\s*=", line, re.I):
+            continue
+        hk = re.match(r"\s*HeaderProtectionKey\s*=\s*(\S+)", line, re.I)
+        if hk:
+            if hk.group(1).lower() not in ("(none)", "(null)", "off"):
+                params["_header_protection"] = True
+            continue
+        flag = re.match(r"\s*(RandomTrailers|DisableCookies)\s*=\s*(\S+)", line, re.I)
+        if flag and flag.group(2).lower() in ("on", "true", "yes", "1"):
+            params["_random_trailers" if flag.group(1).lower() == "randomtrailers" else "_disable_cookies"] = True
             continue
         m = _AWG_CONF_RE.match(line)
         if not m:
@@ -576,14 +604,35 @@ def awg_params_from_sources(dump: str, meta: str) -> dict:
     return merged
 
 
-def classify_exposure(proto: str, params: Optional[dict]) -> dict:
-    """plain — трафик как у чистого WireGuard; headers — заголовки 1–4, но есть мусор;
-    awg — H1–H4 не дефолтные; unknown — прочитать параметры не удалось.
+def _modern_awg(params: dict) -> bool:
+    """Новый AmneziaWG: ключ защиты заголовков, S3/S4 или RandomTrailers/DisableCookies.
 
-    Это свойство интерфейса, не отдельного клиента: awg show не хранит Jc/H пира.
+    Сам ключ сюда не входит — только факт, что поле задано.
+    """
+    if params.get("_header_protection") or params.get("_random_trailers") or params.get("_disable_cookies"):
+        return True
+    return (params.get("s3") or 0) > 0 or (params.get("s4") or 0) > 0
+
+
+def classify_exposure(proto: str, params: Optional[dict]) -> dict:
+    """plain — чистый WireGuard; headers — старый AWG с H1–H4 = 1–4 без защиты заголовков;
+    protected — новый AWG (ключ защиты или S3/S4); awg — свои H1–H4; unknown — не прочиталось.
+
+    Это свойство интерфейса, не отдельного клиента. Значение HeaderProtectionKey не сохраняется.
     """
     params = dict(params or {})
+    modern = _modern_awg(params)
     omitted = bool(params.pop("_headers_omitted", False))
+    for key in list(params):
+        if str(key).startswith("_"):
+            params.pop(key, None)
+    if modern:
+        return {
+            "exposure": "protected",
+            "note": "Новый AmneziaWG: заголовки закрыты ключом защиты (или заданы S3/S4, RandomTrailers). "
+                    "H1–H4 = 1–4 здесь норма и не значит «чистый WireGuard». Сам ключ монитор не хранит. "
+                    "Параметры общие на интерфейс, не на каждого клиента.",
+        }
     has_h = all(params.get("h%d" % i) not in (None, "") for i in (1, 2, 3, 4))
     if omitted and not has_h:
         has_h = True
@@ -601,8 +650,8 @@ def classify_exposure(proto: str, params: Optional[dict]) -> dict:
     if headers_default and junk:
         return {
             "exposure": "headers",
-            "note": "Заголовки handshake как у WireGuard (H1–H4 = 1–4). Мусор Jc/S1/S2 есть, "
-                    "но DPI часто узнаёт сам handshake. Параметры общие на интерфейс, не на клиента.",
+            "note": "Старый AmneziaWG без защиты заголовков: H1–H4 = 1–4. Мусор Jc/S1/S2 есть, "
+                    "но сам handshake DPI часто узнаёт. Параметры общие на интерфейс, не на клиента.",
         }
     if headers_default and not junk:
         return {
