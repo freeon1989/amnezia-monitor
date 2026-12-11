@@ -5,7 +5,11 @@ object ProcParse {
     private val NAME = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
     private val ALLOWED = Regex(
         "^(cat /proc/|head -1 /proc/stat(; sleep 1; head -1 /proc/stat)?$|nproc$|(sudo -n )?docker (ps|exec \\S+ sh -c '(awg|wg|cat|tail) )" +
-            "|(sudo -n )?docker logs --tail \\d+ [\\w.-]+$)",
+            "|(sudo -n )?docker logs --tail \\d+ [\\w.-]+$" +
+            "|(sudo -n )?docker inspect -f '\\{\\{\\.State\\.Pid\\}\\}' [A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" +
+            "|(sudo -n )?nsenter -t [1-9][0-9]{0,9} -n conntrack -L -o extended$" +
+            "|(sudo -n )?cat /proc/[1-9][0-9]{0,9}/net/nf_conntrack$" +
+            "|^echo AMZ_PART uptime; cat /proc/uptime; echo AMZ_PART loadavg; cat /proc/loadavg; echo AMZ_PART nproc; nproc; echo AMZ_PART meminfo; cat /proc/meminfo; echo AMZ_PART stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat; echo AMZ_PART netdev; cat /proc/net/dev; echo AMZ_PART docker; (sudo -n )?docker ps -a --format '\\{\\{\\.Names\\}\\}\\|\\{\\{\\.Status\\}\\}\\|\\{\\{\\.Image\\}\\}'$)",
     )
     private val UNBOUND = Regex("""(?:^\[(\d+)\].*?)?info: ([0-9a-fA-F.:]+) (\S+?)\.? (\w+) IN\b""")
     private val SKIP_SUFFIX = listOf(".in-addr.arpa", ".ip6.arpa", ".local", ".lan", ".internal")
@@ -42,6 +46,42 @@ object ProcParse {
 
     /** Команда чтения CPU: два снимка /proc/stat с паузой 1 с — процент виден уже с первого опроса. */
     const val STAT_CMD = "head -1 /proc/stat; sleep 1; head -1 /proc/stat"
+
+    /** Один exec вместо отдельных cat/nproc/docker ps. Маркеры AMZ_PART режут ответ. */
+    fun hostSnapCommand(docker: String = "docker"): String =
+        "echo AMZ_PART uptime; cat /proc/uptime; echo AMZ_PART loadavg; cat /proc/loadavg; " +
+            "echo AMZ_PART nproc; nproc; echo AMZ_PART meminfo; cat /proc/meminfo; " +
+            "echo AMZ_PART stat; $STAT_CMD; echo AMZ_PART netdev; cat /proc/net/dev; " +
+            "echo AMZ_PART docker; $docker ps -a --format '{{.Names}}|{{.Status}}|{{.Image}}'"
+
+    fun splitSnap(text: String): Map<String, String> {
+        val out = linkedMapOf<String, StringBuilder>()
+        var cur: StringBuilder? = null
+        for (line in text.lineSequence()) {
+            if (line.startsWith("AMZ_PART ")) {
+                cur = StringBuilder()
+                out[line.removePrefix("AMZ_PART ").trim()] = cur
+            } else if (cur != null) {
+                if (cur.isNotEmpty()) cur.append('\n')
+                cur.append(line)
+            }
+        }
+        return out.mapValues { it.value.toString() }
+    }
+
+    fun inspectPidCommand(docker: String, name: String) = "$docker inspect -f '{{.State.Pid}}' $name"
+
+    fun conntrackCommand(asRoot: Boolean, pid: String) =
+        "${if (asRoot) "sudo -n " else ""}nsenter -t $pid -n conntrack -L -o extended"
+
+    fun procConntrackCommand(asRoot: Boolean, pid: String) =
+        "${if (asRoot) "sudo -n " else ""}cat /proc/$pid/net/nf_conntrack"
+
+    private val rank = mapOf("plain" to 0, "headers" to 1, "unknown" to 2, "awg" to 3, "protected" to 4)
+
+    /** Худший интерфейс контейнера — его и показываем на карточке сервера. */
+    fun serverExposure(values: Collection<Pair<String, String>>): Pair<String, String>? =
+        values.minByOrNull { rank[it.first] ?: 2 }
 
     private fun cpuLine(line: String): Pair<Long, Long>? {
         val parts = line.trim().split(Regex("\\s+"))
@@ -165,7 +205,12 @@ object ProcParse {
         return res
     }
 
-    fun dnsTop(text: String, peers: List<WgPeer>, names: Map<String, String> = emptyMap()): DnsInfo {
+    fun dnsTop(
+        text: String,
+        peers: List<WgPeer>,
+        names: Map<String, String> = emptyMap(),
+        natDns: Map<String, Int> = emptyMap(),
+    ): DnsInfo {
         val ipToClient = linkedMapOf<String, String>()
         for (p in peers) {
             val named = names[p.pubkey]?.trim().orEmpty()
@@ -186,12 +231,13 @@ object ProcParse {
             queries++
             val site = rootDomain(row.domain)
             counts[site] = (counts[site] ?: 0) + 1
-            val known = ipToClient[row.ip]
-            val client = known ?: row.ip
+            val ip = RuTraffic.attributeDockerIp(row.ip, natDns)
+            val known = ipToClient[ip]
+            val client = known ?: ip
             val mapped = known != null && !looksLikeIp(client)
             val sites = perSite.getOrPut(client) { linkedMapOf() }
             sites[site] = (sites[site] ?: 0) + 1
-            ipsOf.getOrPut(client) { linkedSetOf() }.add(row.ip)
+            ipsOf.getOrPut(client) { linkedSetOf() }.add(ip)
             val dom = perDomain.getOrPut(client) { DomAcc() }.domains.getOrPut(row.domain) { Hit(site) }
             dom.n += 1
             dom.last = later(dom.last, row.ts)

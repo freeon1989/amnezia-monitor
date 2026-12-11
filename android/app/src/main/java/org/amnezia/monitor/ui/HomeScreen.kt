@@ -25,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -64,6 +66,7 @@ fun HomeScreen(
     onTrustHostKey: (ServerSummary) -> Unit = {},
     hostKeyMessage: String? = null,
     onDismissHostKeyMessage: () -> Unit = {},
+    onSelectTab: (String) -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf<ServerSummary?>(null) }
     confirm?.let { srv ->
@@ -104,6 +107,9 @@ fun HomeScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         val sub = when {
+                            home.fromCache && home.refreshing && home.cachedAt != null ->
+                                "кэш от ${fmtClock(home.cachedAt)} · обновление..."
+                            home.refreshing && home.servers.isNotEmpty() -> "обновление..."
                             home.updatedAt != null -> "обновлено ${fmtClock(home.updatedAt)}"
                             home.endpointLabel.isNotBlank() -> home.endpointLabel
                             else -> "только чтение"
@@ -157,7 +163,20 @@ fun HomeScreen(
                         )
                     }
                 }
-                if (home.hasEndpoint && home.servers.isNotEmpty()) {
+                if (home.servers.isNotEmpty()) {
+                    item {
+                        val ids = listOf(ALL) + home.servers.map { it.localId ?: "dash:${it.name}" }
+                        val selected = ids.indexOf(home.selectedTab).coerceAtLeast(0)
+                        ScrollableTabRow(selectedTabIndex = selected, containerColor = Color.Transparent, edgePadding = 0.dp) {
+                            Tab(selected = home.selectedTab == ALL, onClick = { onSelectTab(ALL) }, text = { Text("Все серверы") })
+                            home.servers.forEach { server ->
+                                val id = server.localId ?: "dash:${server.name}"
+                                Tab(selected = home.selectedTab == id, onClick = { onSelectTab(id) }, text = { Text(server.name) })
+                            }
+                        }
+                    }
+                }
+                if (home.selectedTab == ALL && home.servers.isNotEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -189,22 +208,26 @@ fun HomeScreen(
                         }
                     }
                 }
-                home.ruNote?.let { note ->
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Российский трафик по клиентам", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                Text(note, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "Кнопки включения и список сетей РФ — в панели на компьютере. Снимки только читают conntrack.",
-                                    color = Muted,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
+                if (home.selectedTab == ALL) {
+                    val blocks = home.servers.mapNotNull { s -> s.blockVerdict?.let { "${s.name}: $it" } }
+                    if (blocks.isNotEmpty()) {
+                        item { Text("Блокировки: " + blocks.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    home.ruNote?.let { note ->
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Российский трафик по клиентам", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                    Text(note, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
                 }
-                items(home.servers, key = { it.localId ?: "dash:${it.name}" }) { server ->
+                val shown = if (home.selectedTab == ALL) home.servers else home.servers.filter {
+                    (it.localId ?: "dash:${it.name}") == home.selectedTab
+                }
+                items(shown, key = { it.localId ?: "dash:${it.name}" }) { server ->
                     ServerCard(server, onClick = { onOpen(server) }, onTrust = { confirm = server })
                 }
             }
@@ -235,6 +258,8 @@ fun ErrorBanner(text: String) {
         Text(text, color = Red, modifier = Modifier.padding(14.dp))
     }
 }
+
+private const val ALL = "__all__"
 
 @Composable
 private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -> Unit) {

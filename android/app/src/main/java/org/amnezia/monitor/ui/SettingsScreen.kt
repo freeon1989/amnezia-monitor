@@ -181,6 +181,42 @@ fun SettingsScreen(vm: MonitorViewModel, onBack: () -> Unit) {
                 onAnimations = vm::setAnimations,
                 onGeoip = vm::setGeoip,
             )
+            Card(colors = CardDefaults.cardColors(containerColor = Card), border = GlassBorder, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Прямые серверы", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Снимки conntrack (только чтение)", color = TextMain, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = settings.ruWatch, onCheckedChange = vm::setRuWatch)
+                    }
+                    Text("Выключено, пока не включите. Конфиг VPN не меняется.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Фоновый опрос", color = TextMain, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = settings.backgroundPoll, onCheckedChange = vm::setBackgroundPoll)
+                    }
+                    if (settings.backgroundPoll) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(15, 30, 60).forEach { m ->
+                                FilterChip(selected = settings.backgroundMinutes == m, onClick = { vm.setBackgroundMinutes(m) }, label = { Text("$m мин") })
+                            }
+                        }
+                    }
+                    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                        vm.setNotify(granted)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Уведомления о падении и блокировке", color = TextMain, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(
+                            checked = settings.notifyChanges,
+                            onCheckedChange = { on ->
+                                if (!on) vm.setNotify(false)
+                                else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                    askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                } else vm.setNotify(true)
+                            },
+                        )
+                    }
+                }
+            }
             Text("Интервал обновления, пока приложение открыто", color = Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 intervals.forEach { sec ->

@@ -40,6 +40,13 @@ data class AppSettings(
     val animations: Boolean = true,
     /** Страна сервера по IP через ip-api.com — выключено по умолчанию. */
     val geoip: Boolean = false,
+    /** Снимки conntrack на прямых SSH-серверах. Выключено, пока пользователь не включит. */
+    val ruWatch: Boolean = false,
+    /** Фоновый опрос, пока приложение закрыто. Выключено по умолчанию. */
+    val backgroundPoll: Boolean = false,
+    val backgroundMinutes: Int = 30,
+    /** Локальное уведомление, если сервер упал или сменился вердикт блокировки. */
+    val notifyChanges: Boolean = false,
 ) {
     val active: Endpoint?
         get() = endpoints.firstOrNull { it.id == activeId } ?: endpoints.firstOrNull()
@@ -56,6 +63,7 @@ data class AppSettings(
     }
 }
 
+@Serializable
 data class ServerSummary(
     val name: String,
     val host: String?,
@@ -84,6 +92,7 @@ data class ServerSummary(
     val exposureNote: String? = null,
 )
 
+@Serializable
 data class Current(
     val status: String,
     val error: String?,
@@ -104,6 +113,7 @@ data class Current(
     val stale: Boolean = false,
 )
 
+@Serializable
 data class Series(
     val cpu: List<Double?>,
     val mem: List<Double?>,
@@ -112,6 +122,7 @@ data class Series(
     val upBytes: List<Double?>,
 )
 
+@Serializable
 data class ContainerRow(
     val name: String,
     val type: String?,
@@ -119,6 +130,7 @@ data class ContainerRow(
     val status: String?,
 )
 
+@Serializable
 data class UserRow(
     val client: String,
     val pubkey: String?,
@@ -137,11 +149,14 @@ data class UserRow(
     val exposureNote: String? = null,
 )
 
+@Serializable
 data class DnsSite(val site: String, val count: Int)
 
+@Serializable
 data class DnsUser(val client: String, val total: Int, val top: List<DnsSite>)
 
 /** Один домен клиента: сколько раз резолвили и когда был последний запрос. */
+@Serializable
 data class DnsDomain(
     val domain: String,
     val site: String,
@@ -150,6 +165,7 @@ data class DnsDomain(
 )
 
 /** Кто спрашивал домен — для обратного вида. */
+@Serializable
 data class DnsWho(
     val client: String,
     val count: Int,
@@ -157,6 +173,7 @@ data class DnsWho(
     val mapped: Boolean,
 )
 
+@Serializable
 data class DnsClientActivity(
     val client: String,
     val total: Int,
@@ -168,6 +185,7 @@ data class DnsClientActivity(
     val truncated: Boolean,
 )
 
+@Serializable
 data class DnsDomainActivity(
     val domain: String,
     val site: String,
@@ -177,6 +195,7 @@ data class DnsDomainActivity(
     val clientsTotal: Int,
 )
 
+@Serializable
 data class DnsInfo(
     val status: String,
     val note: String?,
@@ -190,14 +209,19 @@ data class DnsInfo(
     val domainsTruncated: Boolean = false,
 )
 
+@Serializable
 data class EventRow(val ts: Double, val kind: String?, val message: String)
 
+@Serializable
 data class CorrMark(val ts: Double, val kind: String)
 
+@Serializable
 data class CorrClient(val client: String, val exposure: String?, val marks: List<CorrMark>)
 
+@Serializable
 data class CorrBlock(val ts: Double, val verdict: String, val worsened: Boolean)
 
+@Serializable
 data class CorrHit(
     val client: String,
     val kind: String,
@@ -206,8 +230,10 @@ data class CorrHit(
     val soon: Boolean,
 )
 
+@Serializable
 data class CorrMatch(val ts: Double, val verdict: String, val prev: String?, val hits: List<CorrHit>)
 
+@Serializable
 data class Correlation(
     val since: Double,
     val now: Double,
@@ -217,6 +243,10 @@ data class Correlation(
     val note: String?,
 )
 
+@Serializable
+data class RuClient(val client: String, val flows: Int, val top: List<String> = emptyList())
+
+@Serializable
 data class ServerDetail(
     val name: String,
     val host: String?,
@@ -229,6 +259,7 @@ data class ServerDetail(
     val dns: DnsInfo,
     val events: List<EventRow>,
     val correlation: Correlation? = null,
+    val ruClients: List<RuClient> = emptyList(),
 )
 
 data class Health(val ok: Boolean, val app: String?)

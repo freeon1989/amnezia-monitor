@@ -5,6 +5,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /** Что известно о смене ключа хоста: показывается пользователю до любой замены. */
+@kotlinx.serialization.Serializable
 data class HostKeyMismatch(
     val host: String,
     val port: Int,
@@ -13,6 +14,7 @@ data class HostKeyMismatch(
     val typeChanged: Boolean,
 )
 
+@kotlinx.serialization.Serializable
 data class HostKeyInfo(val type: String, val algo: String, val fingerprint: String)
 
 /**

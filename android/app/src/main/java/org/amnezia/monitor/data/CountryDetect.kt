@@ -5,6 +5,7 @@ package org.amnezia.monitor.data
  * 1) вручную (поле «Страна»); 2) слова в названии (RU/EN); 3) GeoIP (по желанию, выключен по умолчанию);
  * иначе общая тема «Amnezia». Если сервер пришёл из панели ПК, страна берётся из её ответа.
  */
+@kotlinx.serialization.Serializable
 data class ThemeInfo(
     val country: String,
     val countryName: String,
