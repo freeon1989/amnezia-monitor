@@ -33,6 +33,15 @@ data class LocalPoll(
  */
 object SshProbe {
     private const val TIMEOUT_MS = 8_000
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, Session>()
+
+    fun closeSession(id: String) {
+        sessions.remove(id)?.let { runCatching { it.disconnect() } }
+    }
+
+    fun closeSessions() {
+        sessions.keys.toList().forEach { closeSession(it) }
+    }
     private const val DNS_LINES = 400
     private const val DNS_UNBOUND_LINES = 1500
     private const val MAX_OUT = 400_000
@@ -42,6 +51,8 @@ object SshProbe {
         prev: ProbePrev?,
         knownKeys: MutableMap<String, String>,
         nowMs: Long = System.currentTimeMillis(),
+        ruWatch: Boolean = false,
+        ruNets: List<Pair<Long, Long>> = emptyList(),
     ): LocalPoll {
         val tcp = tcpLatency(server.host, server.port, 4_000)
         if (!server.hasSshAuth) {
@@ -50,11 +61,21 @@ object SshProbe {
         }
         if (tcp == null) return bare(server, null, nowMs, prev, "SSH-порт недоступен")
         val repo = BookHostKeys(knownKeys, server.port)
-        var session: Session? = null
+        val cached = sessions[server.id]
+        val reused = cached != null && cached.isConnected
         return try {
-            session = connect(server, repo)
-            readServer(server, session, tcp, prev, nowMs)
+            val session = if (reused) cached!! else connect(server, repo).also { sessions[server.id] = it }
+            try {
+                readServer(server, session, tcp, prev, nowMs, ruWatch, ruNets)
+            } catch (e: Exception) {
+                if (!reused || repo.mismatch != null) throw e
+                closeSession(server.id)
+                val fresh = connect(server, repo)
+                sessions[server.id] = fresh
+                readServer(server, fresh, tcp, prev, nowMs, ruWatch, ruNets)
+            }
         } catch (e: Exception) {
+            closeSession(server.id)
             val mm = repo.mismatch
             if (mm != null) {
                 val text = "Ключ SSH сервера изменился — опрос остановлен до входа, пароль не отправлялся. " +
@@ -66,10 +87,6 @@ object SshProbe {
                 bare(server, tcp, nowMs, prev, sshError(e))
             }
         } finally {
-            try {
-                session?.disconnect()
-            } catch (_: Exception) {
-            }
             knownKeys.clear()
             knownKeys.putAll(repo.keys)
         }
@@ -173,35 +190,43 @@ object SshProbe {
         return session
     }
 
-    private fun readServer(server: ImportedServer, session: Session, tcp: Double, prev: ProbePrev?, nowMs: Long): LocalPoll {
+    private fun readServer(
+        server: ImportedServer,
+        session: Session,
+        tcp: Double,
+        prev: ProbePrev?,
+        nowMs: Long,
+        ruWatch: Boolean,
+        ruNets: List<Pair<Long, Long>>,
+    ): LocalPoll {
         fun exec(cmd: String): String {
             if (!ProcParse.allowed(cmd)) throw SecurityException("команда вне белого списка")
             return execLimited(session, cmd).second
         }
-        val uptime = ProcParse.uptimeSeconds(exec("cat /proc/uptime"))
-        val load = ProcParse.load1(exec("cat /proc/loadavg"))
-        val nproc = ProcParse.nproc(exec("nproc"))
-        val mem = ProcParse.mem(exec("cat /proc/meminfo"))
-        val statText = exec(ProcParse.STAT_CMD)
+        val parts = ProcParse.splitSnap(exec(ProcParse.hostSnapCommand("docker")))
+        val uptime = ProcParse.uptimeSeconds(parts["uptime"].orEmpty())
+        val load = ProcParse.load1(parts["loadavg"].orEmpty())
+        val nproc = ProcParse.nproc(parts["nproc"].orEmpty())
+        val mem = ProcParse.mem(parts["meminfo"].orEmpty())
+        val statText = parts["stat"].orEmpty()
         val cpu = ProcParse.cpuJiffies(statText)
-        val net = ProcParse.netDev(exec("cat /proc/net/dev"))
+        val net = ProcParse.netDev(parts["netdev"].orEmpty())
         val dt = if (prev == null) 0.0 else (nowMs - prev.tsMs) / 1000.0
         val cpuPct = ProcParse.cpuFromSamples(statText) ?: ProcParse.cpuPercent(prev?.cpu, cpu)
         val rates = ProcParse.netRates(prev?.net, net, dt)
         var docker = "docker"
-        var psResult = execCode(session, dockerPs(docker))
+        var containers = ProcParse.dockerPs(parts["docker"].orEmpty())
         var dockerError: String? = null
-        if (psResult.first != 0) {
+        if (containers.isEmpty()) {
             val alt = execCode(session, dockerPs("sudo -n docker"))
-            if (alt.first == 0) {
+            val parsed = ProcParse.dockerPs(alt.second)
+            if (alt.first == 0 && parsed.isNotEmpty()) {
                 docker = "sudo -n docker"
-                psResult = alt
-            } else {
+                containers = parsed
+            } else if (parts["docker"].isNullOrBlank()) {
                 dockerError = "docker ps не выполнен (нужны права root или группа docker)"
             }
         }
-        val ps = psResult.second
-        val containers = ProcParse.dockerPs(ps)
         val names = linkedMapOf<String, String>()
         val peers = mutableListOf<Pair<String, WgPeer>>()
         val exposureOf = linkedMapOf<String, Pair<String, String>>()
@@ -213,6 +238,25 @@ object SshProbe {
             exposureOf[c.name] = ProcParse.exposure(c.type, dump, exec(awgMetaCmd(docker, cname)))
             for (p in ProcParse.wgPeers(dump, nowMs / 1000)) {
                 peers.add(c.name to p)
+            }
+        }
+        val natDns = linkedMapOf<String, Int>()
+        val flowClients = linkedMapOf<String, MutableList<String>>()
+        if (ruWatch) {
+            val root = docker.startsWith("sudo")
+            for (c in containers) {
+                if (!c.up || (c.type != "awg" && c.type != "wireguard")) continue
+                val cname = ProcParse.safeName(c.name) ?: continue
+                val pid = exec(ProcParse.inspectPidCommand(docker, cname)).lineSequence()
+                    .map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
+                if (pid.isEmpty() || !pid.all { it.isDigit() }) continue
+                var table = exec(ProcParse.conntrackCommand(root, pid))
+                if (!table.contains("src=")) table = exec(ProcParse.procConntrackCommand(root, pid))
+                for ((ip, n) in RuTraffic.dnsClients(table)) natDns[ip] = (natDns[ip] ?: 0) + n
+                for (flow in RuTraffic.flows(table)) {
+                    if (ruNets.isNotEmpty() && !RuTraffic.contains(ruNets, flow.dst)) continue
+                    flowClients.getOrPut(flow.src) { mutableListOf() }.add("${flow.dst}:${flow.dport}")
+                }
             }
         }
         val dnsC = containers.firstOrNull { it.type == "dns" && it.up }
@@ -228,7 +272,7 @@ object SshProbe {
                 val log = exec(dnsLogCmd(docker, cname))
                 if (log.isNotBlank()) log else exec(dnsDockerLogs(docker, cname))
             }
-            ProcParse.dnsTop(text, peers.map { it.second }, names)
+            ProcParse.dnsTop(text, peers.map { it.second }, names, natDns)
         }
         val users = peers.map { (container, p) ->
             val was = prev?.peers?.get(p.pubkey)
@@ -254,6 +298,16 @@ object SshProbe {
         }.sortedWith(compareBy<UserRow> { !it.online }.thenByDescending { (it.downTotal ?: 0.0) + (it.upTotal ?: 0.0) })
         val online = users.count { it.online }
         val age = if (prev == null) 0.0 else dt
+        val badge = ProcParse.serverExposure(exposureOf.values)
+        val tunnelName = linkedMapOf<String, String>()
+        for ((_, p) in peers) {
+            val client = names[p.pubkey] ?: (p.pubkey.take(8) + "…")
+            for (a in p.allowedIps.split(',')) {
+                val ip = a.substringBefore('/').trim()
+                if (ip.isNotEmpty()) tunnelName[ip] = client
+            }
+        }
+        val ruClients = buildRu(dns, tunnelName, flowClients)
         val summary = ServerSummary(
             name = server.name,
             host = server.host,
@@ -268,6 +322,8 @@ object SshProbe {
             txBps = rates?.second,
             error = dockerError,
             localId = server.id,
+            exposure = badge?.first,
+            exposureNote = badge?.second,
         )
         val detail = ServerDetail(
             name = server.name,
@@ -294,6 +350,7 @@ object SshProbe {
             up24h = null,
             dns = dns,
             events = emptyList(),
+            ruClients = ruClients,
         )
         return LocalPoll(
             summary, detail,
@@ -304,6 +361,25 @@ object SshProbe {
                 peers = peers.associate { it.second.pubkey to (it.second.rx to it.second.tx) },
             ),
         )
+    }
+
+    private fun buildRu(
+        dns: DnsInfo,
+        tunnelName: Map<String, String>,
+        flowClients: Map<String, List<String>>,
+    ): List<RuClient> {
+        val byName = linkedMapOf<String, MutableList<String>>()
+        for (c in dns.clients) {
+            val tops = c.domains.filter { RuTraffic.domainIsRu(it.domain) }.map { it.domain }
+            if (tops.isNotEmpty()) byName.getOrPut(c.client) { mutableListOf() }.addAll(tops)
+        }
+        for ((ip, labels) in flowClients) {
+            val name = tunnelName[ip] ?: ip
+            if (RuTraffic.isNat(name)) continue
+            byName.getOrPut(name) { mutableListOf() }.addAll(labels.take(3))
+        }
+        return byName.map { (client, tops) -> RuClient(client, tops.size, tops.distinct().take(5)) }
+            .sortedByDescending { it.flows }
     }
 
     private fun bare(server: ImportedServer, tcp: Double?, nowMs: Long, prev: ProbePrev?, error: String): LocalPoll {

@@ -10,11 +10,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import org.amnezia.monitor.data.ApiJson
@@ -33,8 +37,12 @@ import org.amnezia.monitor.data.ProbePrev
 import org.amnezia.monitor.data.ServerDetail
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.SettingsStore
+import org.amnezia.monitor.data.RuTraffic
+import org.amnezia.monitor.data.SnapshotCache
 import org.amnezia.monitor.data.SshProbe
 import org.amnezia.monitor.data.LocalHistory
+import org.amnezia.monitor.widget.BackgroundPoll
+import org.amnezia.monitor.widget.StatusWidget
 import java.io.File
 import org.amnezia.monitor.data.friendlyError
 import java.io.ByteArrayOutputStream
@@ -49,6 +57,9 @@ data class HomeUi(
     val hasEndpoint: Boolean = false,
     val endpointLabel: String = "",
     val ruNote: String? = null,
+    val cachedAt: Long? = null,
+    val fromCache: Boolean = false,
+    val selectedTab: String = ALL_TAB,
 )
 
 data class DetailUi(
@@ -118,13 +129,39 @@ class MonitorViewModel(
     private val geo = GeoIp(app)
     /** История прямых (импортированных) серверов — для графиков и доступности, как у панели ПК. */
     private val history = LocalHistory(File(app.filesDir, "local_history.v1"))
+    private val snapshotFile = File(app.filesDir, SnapshotCache.FILE)
+    private val uiPrefs = app.getSharedPreferences("ui_state", android.content.Context.MODE_PRIVATE)
     private val geoPending = mutableSetOf<String>()
+    private var dropSessions: Job? = null
 
     init {
+        val cached = SnapshotCache.load(snapshotFile)
+        val tab = uiPrefs.getString("home_tab", ALL_TAB) ?: ALL_TAB
+        if (cached != null) {
+            cached.localSnaps.forEach { (id, snap) -> localSnaps[id] = snap }
+            cached.probePrev.forEach { (id, prev) -> probePrev[id] = SnapshotCache.toPrev(prev) }
+            val cfg = store.state.value
+            home = HomeUi(
+                servers = withThemes(cached.servers, cfg),
+                ruNote = cached.ruNote,
+                cachedAt = cached.cachedAt,
+                updatedAt = cached.cachedAt,
+                fromCache = true,
+                refreshing = true,
+                loading = false,
+                hasEndpoint = cached.servers.isNotEmpty() || cfg.active != null || cfg.imported.isNotEmpty(),
+                endpointLabel = cfg.active?.let { it.label.ifBlank { it.baseUrl } }
+                    ?: if (cfg.imported.isNotEmpty()) "AmneziaVPN" else "",
+                selectedTab = tab,
+            )
+        } else {
+            home = home.copy(selectedTab = tab)
+        }
         viewModelScope.launch {
             store.state.collect { next ->
                 val prev = settings
                 settings = next
+                BackgroundPoll.sync(getApplication(), next)
                 // Оформление (анимации, GeoIP, страна) не требует нового опроса серверов
                 if (appearanceOnly(prev, next) && prev !== next) {
                     home = home.copy(servers = withThemes(home.servers, next))
@@ -146,10 +183,27 @@ class MonitorViewModel(
 
     fun setForeground(on: Boolean) {
         foreground = on
-        if (on) restartLoop() else {
+        if (on) {
+            dropSessions?.cancel()
+            restartLoop()
+        } else {
             loop?.cancel()
             viewModelScope.launch(Dispatchers.IO) { history.save(force = true) }
+            dropSessions = viewModelScope.launch {
+                delay(20_000)
+                if (!foreground) SshProbe.closeSessions()
+            }
         }
+    }
+
+    override fun onCleared() {
+        SshProbe.closeSessions()
+        super.onCleared()
+    }
+
+    fun selectTab(id: String) {
+        uiPrefs.edit().putString("home_tab", id).apply()
+        home = home.copy(selectedTab = id)
     }
 
     /** Снимок прямого сервера с графиками и доступностью за выбранный период. */
@@ -220,6 +274,7 @@ class MonitorViewModel(
     }
 
     fun deleteImported(id: String) {
+        SshProbe.closeSession(id)
         localSnaps.remove(id)
         probePrev.remove(id)
         history.forget(id)
@@ -265,6 +320,14 @@ class MonitorViewModel(
     fun setAnimations(on: Boolean) = store.update { it.copy(animations = on) }
 
     fun setGeoip(on: Boolean) = store.update { it.copy(geoip = on) }
+
+    fun setRuWatch(on: Boolean) = store.update { it.copy(ruWatch = on) }
+
+    fun setBackgroundPoll(on: Boolean) = store.update { it.copy(backgroundPoll = on) }
+
+    fun setBackgroundMinutes(minutes: Int) = store.update { it.copy(backgroundMinutes = minutes) }
+
+    fun setNotify(on: Boolean) = store.update { it.copy(notifyChanges = on) }
 
     fun setImportedCountry(id: String, country: String) = store.update { cur ->
         cur.copy(imported = cur.imported.map { if (it.id == id) it.copy(country = CountryDetect.normalize(country)) else it })
@@ -430,24 +493,57 @@ class MonitorViewModel(
             val localRows = mutableListOf<ServerSummary>()
             if (imported.isNotEmpty()) {
                 val keys = store.readHostKeys().toMutableMap()
-                var keysChanged = false
-                for (srv in imported) {
-                    if (srv.host.lowercase() in covered) continue
-                    val prevTs = probePrev[srv.id]?.tsMs
-                    val polled = withContext(Dispatchers.IO) {
-                        val before = keys.toMap()
-                        val result = SshProbe.poll(srv, probePrev[srv.id], keys)
-                        if (keys != before) keysChanged = true
-                        val ping = SshProbe.icmpPing(srv.host)
-                        result.copy(detail = result.detail.copy(current = result.detail.current.copy(pingMs = ping)))
+                val targets = imported.filter { it.host.lowercase() !in covered }
+                val nets = withContext(Dispatchers.IO) {
+                    if (!cur.ruWatch) emptyList() else {
+                        val f = File(getApplication<Application>().filesDir, "ru-delegated.txt")
+                        if (f.isFile) RuTraffic.parseRipe(runCatching { f.readText() }.getOrDefault("")) else emptyList()
                     }
-                    probePrev[srv.id] = polled.prev
-                    localSnaps[srv.id] = polled.detail
-                    history.record(srv.id, historySample(polled, prevTs))
-                    localRows.add(polled.summary)
                 }
-                if (keysChanged) store.writeHostKeys(keys)
-                withContext(Dispatchers.IO) { history.save() }
+                val results = arrayOfNulls<ServerSummary>(targets.size)
+                val gateIo = Semaphore(4)
+                withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        targets.forEachIndexed { index, srv ->
+                            launch {
+                                gateIo.withPermit {
+                                    val prevTs = probePrev[srv.id]?.tsMs
+                                    val localKeys = synchronized(keys) { keys.toMutableMap() }
+                                    val pingJob = async { SshProbe.icmpPing(srv.host) }
+                                    val raw = SshProbe.poll(
+                                        srv, probePrev[srv.id], localKeys,
+                                        ruWatch = cur.ruWatch, ruNets = nets,
+                                    )
+                                    val ping = pingJob.await()
+                                    val polled = raw.copy(
+                                        detail = raw.detail.copy(current = raw.detail.current.copy(pingMs = ping)),
+                                    )
+                                    synchronized(keys) {
+                                        for ((k, v) in localKeys) keys[k] = v
+                                        probePrev[srv.id] = polled.prev
+                                        localSnaps[srv.id] = polled.detail
+                                    }
+                                    history.record(srv.id, historySample(polled, prevTs))
+                                    val ordered = synchronized(results) {
+                                        results[index] = polled.summary
+                                        results.filterNotNull()
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        home = home.copy(
+                                            servers = withThemes(dash + ordered, cur),
+                                            loading = false,
+                                            refreshing = true,
+                                            fromCache = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    history.save()
+                }
+                store.writeHostKeys(keys)
+                localRows.addAll(results.filterNotNull())
             }
             val ruNote = if (ep != null && dashError == null) {
                 try {
@@ -466,7 +562,10 @@ class MonitorViewModel(
                 refreshing = false,
                 hasEndpoint = true,
                 ruNote = ruNote,
+                fromCache = false,
+                cachedAt = home.cachedAt,
             )
+            persistSnapshot()
             val localId = openLocal
             if (localId != null) {
                 val snap = localDetail(localId)
@@ -476,6 +575,20 @@ class MonitorViewModel(
             } else if (name != null && dashError != null) {
                 detail = detail.copy(error = dashError, loading = false, refreshing = false, hours = hours)
             }
+        }
+    }
+
+    private fun persistSnapshot() {
+        val body = SnapshotCache.FileBody(
+            cachedAt = System.currentTimeMillis(),
+            servers = home.servers,
+            localSnaps = localSnaps.toMap(),
+            probePrev = probePrev.mapValues { SnapshotCache.fromPrev(it.value) },
+            ruNote = home.ruNote,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { SnapshotCache.save(snapshotFile, body) }
+            StatusWidget.refresh(getApplication())
         }
     }
 
@@ -597,6 +710,8 @@ class MonitorViewModel(
     }
 
     companion object {
+        const val ALL_TAB = "__all__"
+
         fun currentVersion(app: Application): String = try {
             app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0.0.0"
         } catch (_: Exception) {

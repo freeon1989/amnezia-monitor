@@ -117,6 +117,7 @@ private fun MonitorApp(vm: MonitorViewModel) {
                 onTrustHostKey = vm::trustHostKey,
                 hostKeyMessage = vm.hostKeyMessage,
                 onDismissHostKeyMessage = vm::clearHostKeyMessage,
+                onSelectTab = vm::selectTab,
             )
         }
         composable("settings") {

@@ -13,8 +13,8 @@ android {
         applicationId = "org.amnezia.monitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.7.2"
+        versionCode = 14
+        versionName = "1.8.0"
     }
 
     // Релизная подпись только если CI передал ключ. Локально без секретов release
@@ -101,6 +101,7 @@ dependencies {
     implementation("com.github.mwiede:jsch:0.2.21")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
