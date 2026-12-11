@@ -259,9 +259,9 @@ fun ErrorBanner(text: String) {
     }
 }
 
-@Composable
 private const val ALL = "__all__"
 
+@Composable
 private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -> Unit) {
     val theme = server.theme
     val accent = theme?.let { Color(it.accent) } ?: Indigo

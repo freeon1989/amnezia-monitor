@@ -59,7 +59,7 @@ data class HomeUi(
     val ruNote: String? = null,
     val cachedAt: Long? = null,
     val fromCache: Boolean = false,
-    val selectedTab: String = ALL_TAB,
+    val selectedTab: String = "__all__",
 )
 
 data class DetailUi(
