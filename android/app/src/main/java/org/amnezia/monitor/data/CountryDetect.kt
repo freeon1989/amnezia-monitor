@@ -84,6 +84,26 @@ object CountryDetect {
 
     val DEFAULT: ThemeInfo get() = theme("", "none")
 
+    /** Ручная героиня: код из THEMES или пусто (авто, default, страна без своего портрета). */
+    fun pinCode(raw: String?): String {
+        val v = raw.orEmpty().trim().lowercase(java.util.Locale.US)
+        if (v.isEmpty() || v == "auto" || v == "авто" || v == "default") return ""
+        return if (v.length == 2 && v != "default" && ThemeData.THEMES.containsKey(v)) v else ""
+    }
+
+    /** 63 страны со своей героиней, по русскому названию. */
+    fun heroineCodes(): List<String> =
+        ThemeData.THEMES.keys.filter { it != "default" }.sortedBy { ThemeData.THEMES.getValue(it).name }
+
+    /** Поиск галереи: русское имя, английское имя или код ISO. */
+    fun galleryHit(code: String, query: String): Boolean {
+        val q = query.trim().lowercase(java.util.Locale.US)
+        if (q.isEmpty()) return true
+        val ru = ThemeData.THEMES[code]?.name.orEmpty().lowercase(java.util.Locale.US)
+        val en = ThemeData.EN_NAMES[code].orEmpty().lowercase(java.util.Locale.US)
+        return ru.contains(q) || en.contains(q) || code.contains(q)
+    }
+
     /** Для «Страна»: сначала страны со своими героинями, потом остальные; по алфавиту. */
     fun choices(): List<Pair<String, String>> {
         val own = ThemeData.THEMES.filterKeys { it != "default" }.map { it.key to it.value.name }.sortedBy { it.second }

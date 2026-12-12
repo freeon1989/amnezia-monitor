@@ -11,7 +11,6 @@
   --green:#34d399; --red:#f87171; --amber:#fbbf24; --blue:#60a5fa; --violet:#a78bfa; --cyan:#22d3ee;
   --down:#60a5fa; --up:#c084fc; --radius:18px;
   --accent:#a855f7; --accent2:#22d3ee; --glow:rgba(168,85,247,.55); --accent-a:rgba(168,85,247,.22); --accent-b:rgba(168,85,247,.45);
-  --stage-w:clamp(280px,28vw,480px);
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;min-height:100vh}
@@ -39,14 +38,21 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 @keyframes breathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-7px) scale(1.012)}}
 @keyframes logoGlow{0%,86%,100%{box-shadow:0 0 18px var(--glow)}93%{box-shadow:0 0 34px var(--accent),0 0 64px var(--glow)}}
 @keyframes ring{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.8;transform:scale(1.03)}}
-/* ---- раскладка: панель + сцена с героиней ---- */
-.app{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) var(--stage-w);gap:20px;max-width:1720px;margin:0 auto;padding:20px 22px 40px}
+/* ---- раскладка: шапка, вкладки, баннер героини сверху, затем карточки ---- */
+.app{position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:20px 22px 40px}
 .wrap{min-width:0}
-.stage{position:sticky;top:16px;height:calc(100vh - 32px);min-height:360px;border-radius:24px;overflow:hidden;border:1px solid var(--line);container-type:size;
-  background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(7,5,26,.25));box-shadow:0 10px 40px rgba(0,0,0,.35);transition:border-color 1s,box-shadow 1s}
-.stage:hover{border-color:var(--accent-b);box-shadow:0 0 0 1px var(--accent-a),0 10px 50px var(--accent-a)}
-/* Круг за героиней: флаг страны (мягко), сетка и кольца нагрузки (CPU снаружи, память внутри) */
-.globe{position:absolute;left:50%;top:48%;width:118%;width:min(118%,92cqh);aspect-ratio:1;translate:-50% -54%;border-radius:50%;
+.stage{position:relative;height:268px;margin:0 0 16px;border-radius:22px;overflow:hidden;border:1px solid var(--line);
+  background:#07051a;box-shadow:0 10px 40px rgba(0,0,0,.35);transition:border-color 1s,box-shadow 1s}
+.stage:hover{border-color:var(--accent-b);box-shadow:0 0 0 1px var(--accent-a),0 10px 40px var(--accent-a)}
+.stage-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 32%;z-index:0;opacity:0;transition:opacity 1s ease}
+.stage-bg.on{opacity:1}
+.stage-scrim{position:absolute;inset:0;z-index:2;pointer-events:none;background:
+  linear-gradient(90deg,rgba(5,4,15,.94) 0%,rgba(5,4,15,.82) 28%,rgba(5,4,15,.38) 52%,rgba(5,4,15,.08) 74%),
+  linear-gradient(180deg,rgba(5,4,15,.28) 0%,transparent 34%,rgba(5,4,15,.72) 100%)}
+.stage-copy{position:absolute;left:0;top:0;bottom:0;width:min(58%,680px);z-index:5;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;
+  padding:14px 16px 14px 16px;pointer-events:none}
+/* Круг за героиней справа: флаг страны и кольца нагрузки, не заходят на текст */
+.globe{position:absolute;right:-4%;top:54%;width:min(70%,300px);aspect-ratio:1;translate:0 -52%;border-radius:50%;z-index:1;opacity:0;pointer-events:none;
   background-color:var(--accent-b);transition:background-color 1s,box-shadow 1s;
   background-image:radial-gradient(circle at 34% 28%,rgba(255,255,255,.16),transparent 34%),
     radial-gradient(circle at 50% 50%,transparent 0,rgba(8,5,26,.45) 58%,#07051a 74%);
@@ -67,9 +73,9 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 .globe-rings.down .trk,.globe-rings.down .trk.thin{stroke:rgba(111,104,152,.35)}
 .globe-rings.down .arc{stroke:#6f6898}
 html.noanim .globe-rings .arc{transition:none!important}
-/* Героиня занимает всю высоту панели, вписывается без обрезки, растёт и уменьшается вместе с окном */
-.hero{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;z-index:3;
-  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 16px var(--accent-b))}
+/* Героиня справа во всю высоту баннера: contain, голова не обрезается */
+.hero{position:absolute;right:8px;bottom:8px;width:min(40%,320px);height:calc(100% - 16px);object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;z-index:4;
+  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 8px 16px rgba(0,0,0,.45));pointer-events:none}
 .hero.on{opacity:1}
 /* Вкладка «Все серверы»: несколько героинь веером из тех же файлов */
 .cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none}
@@ -92,21 +98,23 @@ html.noanim .globe-rings .arc{transition:none!important}
 .cast[data-n="4"] .cast-hero:nth-child(3){left:40%;width:40%;height:100%;z-index:4}
 .cast[data-n="4"] .cast-hero:nth-child(4){right:-8%;width:38%;height:88%;z-index:2}
 
-.stage-flag{position:absolute;right:16px;top:16px;width:68px;height:51px;border-radius:9px;object-fit:cover;z-index:4;opacity:0;transition:opacity .7s;
-  box-shadow:0 0 0 1px rgba(255,255,255,.25),0 0 22px var(--glow)}
-.stage-flag.on{opacity:1}
-.stage-load{position:absolute;left:0;right:0;bottom:54px;z-index:4;text-align:center;font-size:11px;letter-spacing:1.1px;color:var(--muted);
-  text-shadow:0 1px 10px #05040f,0 0 8px #05040f;pointer-events:none}
+.stage-flag{position:static;width:48px;height:36px;border-radius:8px;object-fit:cover;display:none;align-self:flex-start;
+  box-shadow:0 0 0 1px rgba(255,255,255,.28),0 0 16px var(--glow)}
+.stage-flag.on{display:block}
+.stage-load{position:static;text-align:left;font-size:13px;letter-spacing:.2px;color:#f4f0ff;line-height:1.35;
+  text-shadow:0 1px 2px #05040f,0 2px 10px #05040f;pointer-events:none}
+.stage-load:empty{display:none}
 .stage-load b{color:#fff;font-weight:650}
 .stage-load .hi{color:var(--amber)}.stage-load .hi b{color:var(--amber)}
 .stage-load .hot{color:var(--red)}.stage-load .hot b{color:var(--red)}
-.caption{position:absolute;left:0;right:0;bottom:0;padding:26px 14px 14px;text-align:center;font-size:12px;letter-spacing:2.5px;text-transform:uppercase;z-index:4;
-  background:linear-gradient(transparent,rgba(5,4,15,.92));color:var(--accent2);transition:color 1s}
-.caption b{display:block;font-size:15px;letter-spacing:3px;color:#fff;text-shadow:0 0 14px var(--glow)}
+.caption{position:static;padding:0;text-align:left;font-size:13px;letter-spacing:0;text-transform:none;color:#f7f4ff;
+  text-shadow:0 1px 2px #05040f,0 2px 12px #05040f}
+.caption b{display:block;font-size:22px;letter-spacing:.2px;line-height:1.15;color:#fff;text-shadow:0 1px 2px #05040f,0 0 14px var(--glow)}
+#capSub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px;font-size:13px;letter-spacing:0;text-transform:none;color:#efeaff;line-height:1.35;font-weight:500}
 /* ---- шапка ---- */
-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
-.brand{display:flex;align-items:center;gap:12px}
-.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#a855f7,#3b0a7a);display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;flex:1 1 240px;min-width:min(100%,220px)}
+.logo{width:42px;min-width:42px;height:42px;flex:none;border-radius:13px;background:linear-gradient(135deg,#a855f7,#3b0a7a);display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;
   box-shadow:0 0 18px var(--glow);animation:logoGlow 7s ease-in-out infinite;transition:box-shadow 1s}
 .brand h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.4px}
 .brand h1 span{color:var(--accent);text-shadow:0 0 12px var(--glow);transition:color 1s}
@@ -125,7 +133,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;ma
 .toggle.on i{background:var(--accent)}.toggle.on i::after{left:18px}
 .toggle:hover{color:var(--text)}
 /* ---- вкладки серверов с флагами ---- */
-nav.tabs{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+nav.tabs{display:flex;gap:10px;flex-wrap:nowrap;overflow-x:auto;margin-bottom:16px;padding-bottom:2px}
+.tab{flex:0 0 auto}
 .tab{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:15px;padding:9px 14px 9px 10px;display:flex;align-items:center;gap:10px;
   min-width:160px;transition:border-color .3s,box-shadow .3s,transform .2s,background-color .3s;text-align:left;font:inherit;position:relative}
 .tab:hover{border-color:rgba(255,255,255,.32);transform:translateY(-2px);box-shadow:0 6px 22px rgba(0,0,0,.3)}
@@ -316,12 +325,36 @@ html.noanim .petals{display:none}
 .tune-item{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:13px}
 @media (max-width:1380px){.row2{grid-template-columns:300px 1fr}.set-grid{grid-template-columns:1fr}}
 @media (max-width:1240px){.row4{grid-template-columns:1fr}}
-@media (max-width:1100px){.app{grid-template-columns:1fr}.stage{order:-1;position:sticky;top:0;z-index:5;width:100%;height:min(48vh,520px);min-height:240px;margin-bottom:14px}.row4{grid-template-columns:1.25fr 1fr}}
-@media (max-height:700px){.stage{min-height:280px}.caption{padding:16px 12px 8px;font-size:11px}.stage-load{bottom:40px;font-size:10px}}
+@media (max-width:1100px){.row4{grid-template-columns:1.25fr 1fr}.stage{height:240px}.stage-copy{width:min(62%,680px)}}
+@media (max-height:700px){.stage{height:210px}.caption b{font-size:18px}#capSub,.stage-load{font-size:12px}}
 @media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}}
-@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}
+@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}.stage{height:220px}
+  .hero{width:min(46%,200px)}.stage-copy{width:60%}.caption b{font-size:18px}.gallery-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+  .tab{min-width:132px;padding:8px 10px 8px 8px}
   .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}
   .tlrow{grid-template-columns:92px 1fr}}
+.gallery{position:fixed;inset:0;z-index:80;background:rgba(5,3,16,.78);display:flex;justify-content:center;padding:22px 14px;overflow:auto}
+.gallery[hidden]{display:none}
+.gallery-panel{width:min(1080px,100%);background:linear-gradient(180deg,rgba(28,18,64,.96),rgba(10,7,28,.98));border:1px solid var(--line);border-radius:22px;padding:16px 16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.gallery-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.gallery-head h2{margin:0;font-size:20px}
+.gallery-q{width:100%;background:rgba(8,5,26,.75);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:10px 12px;font:inherit;outline:none;margin-bottom:12px}
+.gallery-q:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-a)}
+.gallery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}
+.g-card{position:relative;height:196px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#07051a;cursor:pointer;padding:0;text-align:left;color:#fff;font:inherit}
+.g-card:hover,.g-card.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-b),0 8px 24px var(--accent-a)}
+.g-bg{position:absolute;inset:0;background-size:cover;background-position:center 30%}
+.g-hero{position:absolute;right:0;bottom:0;height:100%;width:70%;object-fit:contain;object-position:right bottom;z-index:1;pointer-events:none}
+.g-scrim{position:absolute;inset:0;z-index:2;background:linear-gradient(180deg,rgba(5,4,15,.05) 30%,rgba(5,4,15,.88) 100%),linear-gradient(90deg,rgba(5,4,15,.55),transparent 70%)}
+.g-meta{position:absolute;left:10px;right:10px;bottom:8px;z-index:3;display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px;text-shadow:0 1px 8px #05040f}
+.g-meta img{width:22px;height:16px;border-radius:3px;object-fit:cover;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
+.gal-preview{position:fixed;inset:0;z-index:90;background:rgba(5,3,16,.82);display:flex;align-items:center;justify-content:center;padding:18px}
+.gal-preview[hidden]{display:none}
+.gal-sheet{position:relative;width:min(920px,100%);height:min(78vh,640px);min-height:320px;border-radius:22px;overflow:hidden;border:1px solid var(--line);background:#07051a;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+.gal-sheet .stage-bg{opacity:1}
+.gal-sheet .hero-still{position:absolute;right:12px;bottom:12px;width:min(46%,400px);height:calc(100% - 24px);object-fit:contain;object-position:right bottom;z-index:3;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5))}
+.gal-actions{position:relative;z-index:4;display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;pointer-events:auto}
+.gal-actions .btn{pointer-events:auto}
 </style>
 <!--STATIC_DATA-->
 </head>
@@ -335,6 +368,7 @@ html.noanim .petals{display:none}
     <div class="brand"><div class="logo">A</div>
       <div><h1>Amnezia <span>Monitor</span></h1><small>мониторинг ваших VPN-серверов · только чтение</small></div></div>
     <div class="upd"><span id="localVpn"></span><span id="badge"></span><span class="pulse" id="pulse"></span><span id="upd">загрузка…</span>
+      <button class="hbtn" id="galleryBtn" type="button">Галерея девушек</button>
       <button class="toggle" id="animBtn" type="button" title="Анимации: свечение, лепестки, «дыхание» героини"><i></i>Анимации</button><span id="navbtn"></span></div>
   </header>
   <div id="updBanner" hidden></div>
@@ -345,6 +379,27 @@ html.noanim .petals{display:none}
     <div id="cascade"></div>
   </section>
   <nav class="tabs" id="tabs"></nav>
+  <aside class="stage hero-banner" id="stage" aria-label="Героиня страны">
+    <img class="stage-bg" id="sbA" alt=""><img class="stage-bg" id="sbB" alt="">
+    <div class="stage-scrim"></div>
+    <div class="globe" id="globe">
+      <img class="globe-flag" id="gfA" alt=""><img class="globe-flag" id="gfB" alt="">
+      <div class="globe-veil"></div>
+      <svg class="globe-rings" id="rings" viewBox="0 0 100 100">
+        <circle class="trk" cx="50" cy="50" r="46"/>
+        <circle class="arc cpu" id="ringCpu" cx="50" cy="50" r="46" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 50 50)"/>
+        <circle class="trk thin" cx="50" cy="50" r="40"/>
+        <circle class="arc mem" id="ringMem" cx="50" cy="50" r="40" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 50 50)"/>
+      </svg>
+    </div>
+    <img class="hero" id="heroA" alt=""><img class="hero" id="heroB" alt="">
+    <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
+    <div class="stage-copy">
+      <img class="stage-flag" id="stFlag" alt="">
+      <div class="stage-load" id="stageLoad"></div>
+      <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
+    </div>
+  </aside>
   <section class="card" id="homeBoard" hidden></section>
   <div id="tuneBack" class="tune-back" hidden></div>
   <div id="srvBody" class="xfade">
@@ -365,28 +420,36 @@ html.noanim .petals{display:none}
   <div class="foot" id="foot"></div>
   </div>
 </div>
-<aside class="stage" id="stage" aria-hidden="true">
-  <div class="globe" id="globe">
-    <img class="globe-flag" id="gfA" alt=""><img class="globe-flag" id="gfB" alt="">
-    <div class="globe-veil"></div>
-    <svg class="globe-rings" id="rings" viewBox="0 0 100 100">
-      <circle class="trk" cx="50" cy="50" r="46"/>
-      <circle class="arc cpu" id="ringCpu" cx="50" cy="50" r="46" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 50 50)"/>
-      <circle class="trk thin" cx="50" cy="50" r="40"/>
-      <circle class="arc mem" id="ringMem" cx="50" cy="50" r="40" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 50 50)"/>
-    </svg>
+</div>
+<div class="gallery" id="gallery" hidden>
+  <div class="gallery-panel" role="dialog" aria-modal="true" aria-labelledby="galleryTitle">
+    <div class="gallery-head"><h2 id="galleryTitle">Галерея девушек</h2><button class="btn ghost sm" id="galleryClose" type="button">Закрыть</button></div>
+    <input class="gallery-q" id="galleryQ" type="search" placeholder="Поиск: Россия, Sweden или jp" autocomplete="off">
+    <div class="gallery-grid" id="galleryGrid"></div>
   </div>
-  <img class="stage-flag" id="stFlag" alt="">
-  <img class="hero" id="heroA" alt=""><img class="hero" id="heroB" alt="">
-  <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
-  <div class="stage-load" id="stageLoad"></div>
-  <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
-</aside>
+</div>
+<div class="gal-preview" id="galPreview" hidden>
+  <div class="gal-sheet" role="dialog" aria-modal="true" aria-labelledby="galPrevName">
+    <img class="stage-bg" id="galPrevBg" alt="">
+    <div class="stage-scrim"></div>
+    <img class="hero-still" id="galPrevHero" alt="">
+    <div class="stage-copy">
+      <img class="stage-flag on" id="galPrevFlag" alt="">
+      <div class="caption"><b id="galPrevName">—</b><span id="galPrevEn"></span></div>
+      <div class="gal-actions">
+        <button class="btn" id="galPick" type="button">Выбрать эту тему</button>
+        <button class="btn ghost" id="galAuto" type="button">Авто по серверу / VPN</button>
+        <button class="btn ghost" id="galBack" type="button">К списку</button>
+      </div>
+      <div class="stage-load" id="galPrevNote"></div>
+    </div>
+  </div>
 </div>
 <script>
 "use strict";
 const STATIC = window.__DATA__ || null;
 const META = window.__META__ || {};
+const GALLERY = window.__GALLERY__ || [];
 let view = (META.settings && (location.hash==="#settings" || META.first_run)) ? "settings" : "dash";
 const REFRESH_MS = 60000;
 const ALL = "__all__";
@@ -491,16 +554,31 @@ function applyCast(themes){
   }
   armCastCycle();
 }
-function applyTheme(t){
+let sbTurn = 0;
+function paintStageBg(t){
+  const bgs=[$("sbA"),$("sbB")]; if(!bgs[0]) return;
+  const bn=bgs[sbTurn^1], bp=bgs[sbTurn];
+  const url=t.background || ("/theme/backgrounds/bg_"+(t.key||"default")+".webp");
+  const show=()=>{ bn.classList.add("on"); bp.classList.remove("on"); sbTurn^=1; };
+  if(bn.getAttribute("src")===url && bn.complete) show();
+  else { bn.onload=show; bn.onerror=()=>{}; bn.src=url; }
+}
+function setBannerText(t, sub){
+  $("capName").textContent = (t && t.country_name) || "Amnezia";
+  $("capSub").textContent = sub || (t && t.country_name ? "сервер · "+t.country.toUpperCase() : "neon latex");
+}
+function applyTheme(t, sub){
   t = t || DEFAULT_THEME;
   const sig = t.key+"|"+(t.flag||"")+"|"+t.accent;
   const stage=$("stage");
+  setBannerText(t, sub);
   if(curTheme===sig && stage && !stage.classList.contains("cast-on")) return;
   curTheme = sig;
   if(stage) stage.classList.remove("cast-on");
   clearInterval(castTimer); castTimer=null; bgCycle=[];
   paintChrome(t);
-  // героиня: две картинки, новая проявляется поверх старой (crossfade)
+  paintStageBg(t);
+  // героиня: две картинки, новая проявляется поверх старой (crossfade), целиком, без обрезки головы
   const imgs=[$("heroA"),$("heroB")], next=imgs[heroTurn^1], prev=imgs[heroTurn];
   const show=()=>{ next.classList.add("on"); prev.classList.remove("on"); heroTurn^=1; };
   if(next.getAttribute("src")===t.heroine && next.complete) show();
@@ -509,8 +587,56 @@ function applyTheme(t){
   if(t.flag) flagTimer=setTimeout(()=>{ f.onload=()=>f.classList.add("on"); f.src=t.flag; if(f.complete && f.naturalWidth) f.classList.add("on"); }, 350);
   else { f.removeAttribute("src"); }
   paintGlobeFlag(t);
-  $("capName").textContent = t.country_name || "Amnezia";
-  $("capSub").textContent = t.country_name ? "сервер · "+t.country.toUpperCase() : "neon latex";
+}
+function themeByCode(code){
+  if(!code || code==="default") return DEFAULT_THEME;
+  const g = GALLERY.find(x => x.code===code);
+  if(!g) return null;
+  return {key:g.code, country:g.code, country_name:g.name, source:"manual", flag:g.flag,
+    heroine:g.heroine, background:g.background, accent:g.accent, accent2:g.accent2, glow:g.glow||DEFAULT_THEME.glow};
+}
+function pinnedCode(){
+  let raw = "";
+  if(S && S.appearance && typeof S.appearance.theme_override==="string") raw = S.appearance.theme_override;
+  else if(META && typeof META.theme_override==="string") raw = META.theme_override;
+  if(!META.settings){
+    try{ const loc = localStorage.getItem("amnezia.theme_override"); if(loc!=null) raw = loc; }catch(e){}
+  }
+  raw = String(raw||"").trim().toLowerCase();
+  if(!raw || raw==="auto" || raw==="default") return "";
+  return themeByCode(raw) ? raw : "";
+}
+function serverFact(s){
+  if(!s) return "";
+  const bits=[s.name];
+  if(s.status==="up") bits.push("онлайн");
+  else if(s.status==="down") bits.push("недоступен");
+  else if(s.status==="nodata") bits.push("нет данных");
+  if(s.tcp_ms!=null) bits.push(Math.round(s.tcp_ms)+" мс");
+  return bits.join(" · ");
+}
+function bannerModel(){
+  const pin = pinnedCode();
+  if(pin){
+    const extra = current===ALL ? "" : serverFact(servers.find(x=>x.name===current));
+    return {theme: themeByCode(pin), sub: extra ? (extra+" · тема выбрана вручную") : "тема выбрана вручную", clearLoad: current===ALL};
+  }
+  if(current===ALL){
+    const v = localVpn, c = v && v.active && v.country;
+    if(c && c.theme){
+      const place = [c.city, c.ip].filter(Boolean).join(" · ");
+      return {theme: c.theme, sub: place ? ("VPN · "+place) : "VPN активен", clearLoad:true};
+    }
+    return {theme: DEFAULT_THEME, sub: (v && v.active) ? "VPN активен" : "VPN не подключён", clearLoad:true};
+  }
+  const s = servers.find(x=>x.name===current);
+  const t = (s && s.theme) || DEFAULT_THEME;
+  return {theme:t, sub: serverFact(s) || (t.country_name ? "сервер · "+String(t.country||"").toUpperCase() : "neon latex"), clearLoad:false};
+}
+function paintBanner(){
+  const m = bannerModel();
+  if(m.clearLoad) clearStageLoad();
+  applyTheme(m.theme, m.sub);
 }
 function loadHue(pct){
   if(pct==null) return null;
@@ -540,7 +666,6 @@ function setAnim(on, persist){
   document.documentElement.classList.toggle("noanim", !on);
   $("animBtn").classList.toggle("on", on); $("animBtn").setAttribute("aria-pressed", on? "true":"false");
   if(!on){ clearInterval(castTimer); castTimer=null; }
-  else if(current===ALL) armCastCycle();
   if(persist && META.settings && !STATIC){
     api("POST","/api/appearance",{animations:on}).then(j=>{ if(S){ S.appearance=j.appearance; if(view==="settings") renderSettings(); } }).catch(()=>{});
   }
@@ -571,8 +696,7 @@ async function load(){
     }
     if(current!==ALL && (!current || !servers.find(s=>s.name===current))) current = servers.length? servers[0].name : null;
     renderTabs(); renderHome(); renderCascade();
-    if(current===ALL){ const vt=vpnTheme(); vpnThemeKey = vt ? vt.key : ""; if(vt) applyTheme(vt); else applyCast(stageThemes()); }
-    else applyTheme(current ? themeOf(current) : DEFAULT_THEME);
+    paintBanner();
     const body = $("srvBody");
     if(current===ALL){ if(body) body.hidden = true; }
     else if(!servers.length){ if(body) body.hidden = false; renderNoServers(); }
@@ -598,7 +722,7 @@ function tick(){
 function select(name){
   if(name===current) return;
   current=name; rememberTab(name); dnsUser=null; dnsMode="client"; dnsSort="n"; dnsFilter=""; dnsPick=null; blk=null; blkPort=0; blkMsg=null; location.hash=encodeURIComponent(name);
-  if(name!==ALL) applyTheme(themeOf(name)); renderTabs();
+  paintBanner(); renderTabs();
   const body=$("srvBody"); if(body) body.classList.add("out");
   load().finally(()=>{ if(body) body.classList.remove("out"); });
 }
@@ -1554,6 +1678,8 @@ function renderSettings(){
           <span class="hint">Свечение, лепестки сакуры, «дыхание» героини, плавная смена страны. Если в Windows отключены эффекты анимации, они выключаются автоматически.</span></div>
         <div class="fld s6"><label class="chk"><input type="checkbox" id="a_geo" ${S.appearance && S.appearance.geoip? "checked":""} onchange="setAppearance('geoip', this.checked)"> Определять страну по IP (GeoIP)</label>
           <span class="hint">Только для серверов, у которых страна не выбрана вручную и не угадывается по названию. IP-адрес сервера (без паролей и ключей) отправляется на ip-api.com, ответ хранится 30 дней. По умолчанию выключено.</span></div>
+        <div class="fld s6"><button class="btn ghost sm" type="button" onclick="openGallery()">Галерея девушек</button>
+          <span class="hint">${(S.appearance && S.appearance.theme_override) ? "Закреплена тема: "+esc((GALLERY.find(x=>x.code===S.appearance.theme_override)||{}).name || S.appearance.theme_override.toUpperCase())+". Кнопка «Авто по серверу / VPN» вернёт определение по серверу или VPN." : "Героиня следует за страной сервера или VPN. В галерее можно закрепить любую из 63."}</span></div>
       </div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Режим каскада</h3>
@@ -1835,11 +1961,8 @@ function vpnTheme(){
   return (c && c.theme && c.theme.key && c.theme.key!=="default") ? c.theme : null;
 }
 function syncVpnTheme(){
-  if(current!==ALL || view==="settings") return;
-  const vt = vpnTheme(), key = vt ? vt.key : "";
-  if(key===vpnThemeKey) return;
-  vpnThemeKey = key;
-  if(vt) applyTheme(vt); else applyCast(stageThemes());
+  if(current!==ALL || view==="settings" || pinnedCode()) return;
+  paintBanner();
 }
 async function loadLocalVpn(force){
   if(STATIC) return;
@@ -1871,12 +1994,82 @@ function renderLocalVpn(){
 }
 if(!STATIC){ loadLocalVpn(false); setInterval(()=>loadLocalVpn(false), 8000); }
 
+function galleryMatch(it, q){
+  const s = String(q||"").trim().toLowerCase();
+  if(!s) return true;
+  return (it.name||"").toLowerCase().includes(s) || (it.name_en||"").toLowerCase().includes(s) || (it.code||"").toLowerCase().includes(s);
+}
+function renderGallery(){
+  const items = GALLERY.filter(it => galleryMatch(it, $("galleryQ").value));
+  const pin = pinnedCode();
+  $("galleryGrid").innerHTML = items.length ? items.map(it => `
+    <button type="button" class="g-card${pin===it.code?" on":""}" data-code="${esc(it.code)}">
+      <span class="g-bg" style="background-image:url('${esc(it.background)}')"></span>
+      <img class="g-hero" src="${esc(it.heroine)}" alt="">
+      <span class="g-scrim"></span>
+      <span class="g-meta">${it.flag? `<img src="${esc(it.flag)}" alt="">`:""}<span>${esc(it.name)}</span></span>
+    </button>`).join("") : `<div class="empty">Ничего не найдено</div>`;
+  $("galleryGrid").querySelectorAll(".g-card").forEach(b => { b.onclick = () => openPreview(b.dataset.code); });
+}
+function openGallery(){
+  $("gallery").hidden = false;
+  $("galPreview").hidden = true;
+  $("galleryQ").value = "";
+  renderGallery();
+  $("galleryQ").focus();
+}
+function closeGallery(){ $("gallery").hidden = true; $("galPreview").hidden = true; }
+function openPreview(code){
+  const g = GALLERY.find(x => x.code===code);
+  if(!g) return;
+  $("galPreview").hidden = false;
+  $("galPreview").dataset.code = code;
+  $("galPrevBg").src = g.background;
+  $("galPrevHero").src = g.heroine;
+  $("galPrevHero").alt = g.name;
+  const f = $("galPrevFlag");
+  if(g.flag){ f.src = g.flag; f.classList.add("on"); f.alt = g.name; }
+  else { f.classList.remove("on"); f.removeAttribute("src"); }
+  $("galPrevName").textContent = g.name;
+  $("galPrevEn").textContent = (g.name_en||"")+" · "+g.code.toUpperCase();
+  const pin = pinnedCode();
+  $("galPrevNote").textContent = pin===code ? "Сейчас выбрана эта тема" : (pin ? "Сейчас закреплена другая тема" : "Сейчас: авто по серверу / VPN");
+}
+async function saveThemeOverride(code){
+  const value = code || "";
+  if(META.settings && !STATIC){
+    const j = await api("POST","/api/appearance",{theme_override:value});
+    if(S) S.appearance = j.appearance;
+    META.theme_override = (j.appearance && j.appearance.theme_override) || "";
+  } else {
+    try{ localStorage.setItem("amnezia.theme_override", value); }catch(e){}
+    META.theme_override = value;
+  }
+  curTheme = null;
+  paintBanner();
+  if(!$("gallery").hidden) renderGallery();
+  if(!$("galPreview").hidden && $("galPreview").dataset.code) openPreview($("galPreview").dataset.code);
+  if(view==="settings") renderSettings();
+}
 if(META.demo) $("badge").innerHTML='<span class="badge">демо-данные</span>';
 makePetals();
 setAnim(META.animations!==false, false);
 $("animBtn").onclick=()=>setAnim(document.documentElement.classList.contains("noanim"), true);
 applyTheme(DEFAULT_THEME);
 renderNav();
+$("galleryBtn").onclick = openGallery;
+$("galleryClose").onclick = closeGallery;
+$("gallery").onclick = e => { if(e.target===$("gallery")) closeGallery(); };
+$("galleryQ").oninput = renderGallery;
+$("galPick").onclick = () => saveThemeOverride($("galPreview").dataset.code||"").catch(e => alert(e.message||String(e)));
+$("galAuto").onclick = () => saveThemeOverride("").catch(e => alert(e.message||String(e)));
+$("galBack").onclick = () => { $("galPreview").hidden = true; };
+$("galPreview").onclick = e => { if(e.target===$("galPreview")) $("galPreview").hidden = true; };
+document.addEventListener("keydown", e => {
+  if(e.key!=="Escape") return;
+  if(!$("galPreview").hidden){ $("galPreview").hidden = true; return; }
+  if(!$("gallery").hidden) closeGallery();
+});
 if(view==="settings") showView("settings"); else load();
 tick(); setInterval(tick, 1000);
 setTimeout(upLoad, 1500); setInterval(upLoad, 120000);

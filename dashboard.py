@@ -49,12 +49,18 @@ def local_vpn_status(refresh: bool = False) -> dict:
 
 
 def render_html(snapshot: dict = None, demo: bool = False, settings_token: str = None,
-                first_run: bool = False, animations: bool = True) -> str:
+                first_run: bool = False, animations: bool = True, theme_override: str = "") -> str:
     html = HTML_PATH.read_text(encoding="utf-8")
-    meta = {"demo": demo, "animations": bool(animations)}
+    try:
+        override = theme.normalize_theme_override(theme_override)
+    except ValueError:
+        override = ""
+    meta = {"demo": demo, "animations": bool(animations), "theme_override": override}
     if settings_token:
         meta.update({"settings": True, "token": settings_token, "first_run": first_run})
-    inject = f"<script>window.__META__ = {json.dumps(meta)};</script>"
+    gallery = json.dumps(theme.heroine_gallery(), ensure_ascii=False).replace("</", "<\\/")
+    inject = (f"<script>window.__META__ = {json.dumps(meta, ensure_ascii=False)};"
+              f"window.__GALLERY__ = {gallery};</script>")
     if snapshot is not None:   # статическая версия: данные встраиваются в страницу
         data = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
         inject += f"<script>window.__DATA__ = {data};</script>"
@@ -155,7 +161,8 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                     first = bool(settings) and not cfg_page.servers
                     page = render_html(demo=demo, settings_token=settings.token if settings and
                                        self._local_request_ok() else None, first_run=first,
-                                       animations=getattr(cfg_page, "animations", True))
+                                       animations=getattr(cfg_page, "animations", True),
+                                       theme_override=getattr(cfg_page, "theme_override", ""))
                     return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
                 if u.path == "/api/settings":
                     if self._settings_guard():

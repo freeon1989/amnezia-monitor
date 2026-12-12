@@ -37,6 +37,13 @@ def theme_data() -> str:
            "object ThemeData {\n    val THEMES: Map<String, ThemeSpec> = linkedMapOf(\n"]
     for k, (name, a1, a2, glow) in theme.THEMES.items():
         out.append(f"        {kstr(k)} to ThemeSpec({kstr(name)}, {argb(a1)}, {argb(a2)}, {argb(glow)}),\n")
+    out.append("    )\n\n    /** Английские названия для поиска в галерее героинь. */\n")
+    missing = [k for k in theme.THEMES if k not in theme.EN_NAMES]
+    if missing:
+        raise SystemExit("EN_NAMES не хватает: " + ", ".join(missing))
+    out.append("    val EN_NAMES: Map<String, String> = linkedMapOf(\n")
+    for k in theme.THEMES:
+        out.append(f"        {kstr(k)} to {kstr(theme.EN_NAMES[k])},\n")
     out.append("    )\n\n    /** Страны без своей героини: общая героиня, свой флаг. */\n")
     out.append("    val COUNTRY_NAMES: Map<String, String> = linkedMapOf(\n")
     for k, v in theme.COUNTRY_NAMES.items():

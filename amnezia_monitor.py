@@ -88,12 +88,22 @@ class Config:
     block_check_hours: float = 6.0                     # период фоновой проверки, часов
     animations: bool = True                            # анимации панели (appearance.animations)
     geoip: bool = False                                # страна сервера по IP через ip-api.com (appearance.geoip)
+    theme_override: str = ""                           # ручная героиня; пусто = авто по серверу / VPN
     cascade: object = None                             # cascade.CascadeCfg; по умолчанию выключен
     ru_watch: bool = False                             # снимки conntrack: только после кнопки, по умолчанию выключено
     ru_risk_pct: float = 20.0                          # доля РФ-трафика, после которой пишем предупреждение
 
 
 _PORT_ITEM_RE = re.compile(r"^(\d{1,5})(?:/(tcp|udp|tls))?$", re.I)
+
+
+def _theme_override(raw: dict) -> str:
+    """Код закреплённой героини. Битый код в yaml не роняет загрузку конфига."""
+    import theme
+    try:
+        return theme.normalize_theme_override((raw.get("appearance") or {}).get("theme_override"))
+    except ValueError:
+        return ""
 
 
 def _risk_pct(value) -> float:
@@ -249,6 +259,7 @@ def load_config(path: str, allow_empty: bool = False) -> Config:
         block_check_hours=min(168.0, max(1.0, bc_hours)),
         animations=bool((raw.get("appearance") or {}).get("animations", True)),
         geoip=bool((raw.get("appearance") or {}).get("geoip", False)),
+        theme_override=_theme_override(raw),
         cascade=_load_cascade(raw, [s.name for s in servers]),
         ru_watch=bool((raw.get("ru_watch") or {}).get("enabled", False)),
         ru_risk_pct=_risk_pct(raw.get("ru_risk_pct", 20)),

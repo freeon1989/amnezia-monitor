@@ -77,7 +77,7 @@ def public_view(raw: dict) -> dict:
     ap = raw.get("appearance") or {}
     return {
         "servers": servers,
-        "appearance": {"animations": bool(ap.get("animations", True)), "geoip": bool(ap.get("geoip", False))},
+        "appearance": appearance_public(ap),
         "countries": [{"code": c, "name": n} for c, n in theme.known_countries()],
         "interval": int(raw.get("interval", 60)),
         "block_check": {"enabled": bool(bc.get("enabled", True)),
@@ -88,6 +88,17 @@ def public_view(raw: dict) -> dict:
         "cascade": _cascade_view(raw),
     }
 
+
+
+def appearance_public(ap: dict) -> dict:
+    """То, что можно отдать в браузер: анимации, GeoIP и ручная героиня (код или пусто)."""
+    try:
+        override = theme.normalize_theme_override((ap or {}).get("theme_override", ""))
+    except ValueError:
+        override = ""
+    return {"animations": bool((ap or {}).get("animations", True)),
+            "geoip": bool((ap or {}).get("geoip", False)),
+            "theme_override": override}
 
 
 def _cascade_view(raw: dict) -> dict:
@@ -669,7 +680,7 @@ class SettingsContext:
             store.db.close()
 
     def appearance(self, payload: dict) -> dict:
-        """Оформление панели: анимации и GeoIP. Меняет только раздел appearance в servers.yaml."""
+        """Оформление панели: анимации, GeoIP и ручная героиня. Только раздел appearance."""
         raw = read_raw(self.config_path)
         ap = dict(raw.get("appearance") or {})
         for k in ("animations", "geoip"):
@@ -677,12 +688,19 @@ class SettingsContext:
                 if not isinstance(payload[k], bool):
                     raise SettingsError(f"appearance.{k}: ожидается true/false")
                 ap[k] = payload[k]
+        if "theme_override" in payload:
+            if not isinstance(payload.get("theme_override"), str):
+                raise SettingsError("appearance.theme_override: ожидается строка")
+            override = theme.normalize_theme_override(payload.get("theme_override"))
+            if override:
+                ap["theme_override"] = override
+            else:
+                ap.pop("theme_override", None)
         raw["appearance"] = ap
         write_raw(self.config_path, raw)
         if self.on_appearance:          # перечитать конфиг без внеочередного опроса серверов
             self.on_appearance()
-        return {"ok": True, "appearance": {"animations": bool(ap.get("animations", True)),
-                                           "geoip": bool(ap.get("geoip", False))}}
+        return {"ok": True, "appearance": appearance_public(ap)}
 
     def test(self, payload: dict) -> dict:
         srv = server_for_test(read_raw(self.config_path), payload.get("server") or {})
