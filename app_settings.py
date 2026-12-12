@@ -300,7 +300,7 @@ def server_for_test(raw: dict, item: dict):
             pw = os.environ.get(str(prev["password_env"]))
     return am.ServerCfg(name=v["name"], host=v["host"], port=v["port"], user=v["user"],
                         key_path=os.path.expanduser(v["key_path"]) if v["key_path"] else None,
-                        password=pw, timeout=8)
+                        password=pw, timeout=20)
 
 
 def _ssh_error_text(e: Exception) -> str:

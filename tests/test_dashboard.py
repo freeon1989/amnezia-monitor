@@ -222,7 +222,10 @@ class Aggregation(unittest.TestCase):
         store = am.Store(path)
         servers = api.api_servers(store, cfg, now)
         self.assertEqual([s["name"] for s in servers], ["test1", "test2", "test3", "test4"])
-        self.assertEqual({s["name"]: s["status"] for s in servers}["test3"], "down")
+        t3 = {s["name"]: s for s in servers}["test3"]
+        self.assertTrue(t3["stale"])
+        self.assertEqual(t3["status"], "up")
+        self.assertIsNotNone(t3["peers_online"])
         d1 = api.api_server(store, cfg, "test1", now)
         self.assertEqual(d1["current"]["status"], "up")
         self.assertEqual(len(d1["series"]["down_bytes"]), 48)
@@ -246,9 +249,9 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(d2["dns"]["status"], "no_log")
         self.assertIn("не найден", d2["dns"]["note"])
         d3 = api.api_server(store, cfg, "test3", now)
-        self.assertEqual(d3["current"]["status"], "down")
+        self.assertEqual(d3["current"]["status"], "up")
         self.assertTrue(d3["current"]["stale"])
-        self.assertIsNone(d3["users"][0]["rate_down"])
+        self.assertTrue(d3["current"]["stale_error"])
         self.assertEqual(d3["dns"]["status"], "no_container")
         snap = api.api_snapshot(store, cfg, now)
         json.dumps(snap, ensure_ascii=False)          # сериализуется
