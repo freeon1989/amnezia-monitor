@@ -73,6 +73,13 @@ fun HomeScreen(
     onPhoneQuery: (String) -> Unit = {},
     onSpeedTest: () -> Unit = {},
     onOpenUsageSettings: () -> Unit = {},
+    onCopyApps: () -> Unit = {},
+    onShareApps: () -> Unit = {},
+    onCheckBlock: (ServerSummary) -> Unit = {},
+    onCopyDomains: () -> Unit = {},
+    blockChecks: Map<String, String> = emptyMap(),
+    blockBusy: Set<String> = emptySet(),
+    riskNotes: Map<String, String> = emptyMap(),
 ) {
     var confirm by remember { mutableStateOf<ServerSummary?>(null) }
     confirm?.let { srv ->
@@ -184,8 +191,19 @@ fun HomeScreen(
                     }
                 }
                 if (home.selectedTab == PHONE) {
-                    phoneVpnSection(phone, onPhoneFilter, onPhoneWindow, onPhoneQuery, onSpeedTest, onOpenUsageSettings)
+                    phoneVpnSection(
+                        phone, onPhoneFilter, onPhoneWindow, onPhoneQuery, onSpeedTest, onOpenUsageSettings,
+                        onCopyApps, onShareApps,
+                    )
                 } else if (home.selectedTab == ALL && home.servers.isNotEmpty()) {
+                    item {
+                        val best = org.amnezia.monitor.data.Advice.bestServer(home.servers)
+                        if (best != null) {
+                            Card(colors = CardDefaults.cardColors(containerColor = Indigo.copy(alpha = 0.16f)), modifier = Modifier.fillMaxWidth()) {
+                                Text(best.text, color = TextMain, modifier = Modifier.padding(14.dp))
+                            }
+                        }
+                    }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -222,6 +240,9 @@ fun HomeScreen(
                     if (blocks.isNotEmpty()) {
                         item { Text("Блокировки: " + blocks.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall) }
                     }
+                    item {
+                        TextButton(onClick = onCopyDomains) { Text("Скопировать РФ-домены") }
+                    }
                     home.ruNote?.let { note ->
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = Card), modifier = Modifier.fillMaxWidth()) {
@@ -238,7 +259,16 @@ fun HomeScreen(
                     (it.localId ?: "dash:${it.name}") == home.selectedTab
                 }
                 items(shown, key = { it.localId ?: "dash:${it.name}" }) { server ->
-                    ServerCard(server, onClick = { onOpen(server) }, onTrust = { confirm = server })
+                    val sid = server.localId ?: "dash:${server.name}"
+                    ServerCard(
+                        server,
+                        onClick = { onOpen(server) },
+                        onTrust = { confirm = server },
+                        onCheck = { onCheckBlock(server) },
+                        checkText = blockChecks[sid],
+                        checking = sid in blockBusy,
+                        risk = riskNotes[server.localId],
+                    )
                 }
                 }
             }
@@ -274,7 +304,15 @@ private const val ALL = "__all__"
 private const val PHONE = "__phone__"
 
 @Composable
-private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -> Unit) {
+private fun ServerCard(
+    server: ServerSummary,
+    onClick: () -> Unit,
+    onTrust: () -> Unit,
+    onCheck: () -> Unit,
+    checkText: String?,
+    checking: Boolean,
+    risk: String?,
+) {
     val theme = server.theme
     val accent = theme?.let { Color(it.accent) } ?: Indigo
     Card(
@@ -319,6 +357,11 @@ private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            risk?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
+            TextButton(onClick = onCheck, enabled = !checking && !server.host.isNullOrBlank()) {
+                Text(if (checking) "Проверяем…" else "Проверить блокировку")
+            }
+            checkText?.let { Text(it, color = TextMain, style = MaterialTheme.typography.bodySmall) }
             val blk = blockLabel(server.blockVerdict)
             if (blk != null) {
                 val color = when (server.blockVerdict) {

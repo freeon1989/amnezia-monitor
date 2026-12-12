@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +82,10 @@ fun DetailScreen(
     servers: List<ServerSummary> = emptyList(),
     isCurrent: (ServerSummary) -> Boolean = { false },
     onSwitch: (ServerSummary) -> Unit = {},
+    onCheckBlock: () -> Unit = {},
+    onCopyDomains: () -> Unit = {},
+    checkText: String? = null,
+    checking: Boolean = false,
 ) {
     val detail = state.detail
     Scaffold(
@@ -114,6 +119,11 @@ fun DetailScreen(
                     cpu = detail?.current?.cpu, mem = detail?.current?.mem, status = detail?.current?.status,
                 )
                 if (servers.size > 1) ServerSwitcher(servers, isCurrent, onSwitch)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onCheckBlock, enabled = !checking) { Text(if (checking) "Проверяем…" else "Проверить блокировку") }
+                    Button(onClick = onCopyDomains) { Text("Скопировать РФ-домены") }
+                }
+                checkText?.let { Text(it, color = TextMain) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     hourChoices.forEach { (h, label) ->
                         FilterChip(selected = state.hours == h, onClick = { onHours(h) }, label = { Text(label) })

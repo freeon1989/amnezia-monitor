@@ -783,6 +783,14 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
             "top": top[:5], "suspect": slot["ru_flows"] > 0,
         })
     ru_out.sort(key=lambda c: (-c["ru_flows"], c["client"]))
+    import best_server
+    advice_rows = []
+    for s in _api_servers(store, cfg, now):
+        advice_rows.append({
+            "name": s.get("name"), "status": s.get("status"),
+            "verdict": (s.get("block") or {}).get("verdict") if isinstance(s.get("block"), dict) else None,
+            "tcp_ms": s.get("tcp_ms"), "cpu": s.get("cpu"), "mem": s.get("mem"),
+        })
     return {
         "now": now, "since": since,
         "servers": servers,
@@ -804,6 +812,7 @@ def api_overview(store, cfg=None, now: Optional[float] = None, hours: float = 24
             "errors": ru_errors,
             "clients": ru_out[:30],
         },
+        "best": best_server.recommend(advice_rows),
     }
 
 

@@ -42,12 +42,14 @@ fun LazyListScope.phoneVpnSection(
     onQuery: (String) -> Unit,
     onSpeedTest: () -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onCopyApps: () -> Unit,
+    onShareApps: () -> Unit,
 ) {
     item { TunnelCard(phone) }
     item { ExitCard(phone) }
     item { LatencyCard(phone) }
     item { SpeedCard(phone, onSpeedTest) }
-    item { AppsHeader(phone, onFilter, onWindow, onQuery, onOpenUsageSettings) }
+    item { AppsHeader(phone, onFilter, onWindow, onQuery, onOpenUsageSettings, onCopyApps, onShareApps) }
     if (phone.apps.isEmpty()) {
         item {
             Text(
@@ -187,6 +189,8 @@ private fun AppsHeader(
     onWindow: (PhoneVpn.UsageWindow) -> Unit,
     onQuery: (String) -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onCopyApps: () -> Unit,
+    onShareApps: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Активные приложения по трафику", color = TextMain, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
@@ -218,6 +222,10 @@ private fun AppsHeader(
                     FilterChip(selected = phone.window == w, onClick = { onWindow(w) }, label = { Text(w.label) })
                 }
             }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCopyApps) { Text("Копировать список РФ-приложений") }
+            OutlinedButton(onClick = onShareApps) { Text("Экспорт для AmneziaVPN") }
         }
         OutlinedTextField(
             value = phone.query,

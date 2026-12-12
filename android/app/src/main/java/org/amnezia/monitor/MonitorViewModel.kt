@@ -37,8 +37,11 @@ import org.amnezia.monitor.data.ProbePrev
 import org.amnezia.monitor.data.ServerDetail
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.SettingsStore
+import org.amnezia.monitor.data.Advice
+import org.amnezia.monitor.data.BlockCheckProbe
 import org.amnezia.monitor.data.PhoneVpn
 import org.amnezia.monitor.data.PhoneVpnProbe
+import org.amnezia.monitor.data.SettingsBackup
 import org.amnezia.monitor.data.RuTraffic
 import org.amnezia.monitor.data.SnapshotCache
 import org.amnezia.monitor.data.SshProbe
@@ -126,6 +129,14 @@ class MonitorViewModel(
     var phone by mutableStateOf(PhoneVpn.PhoneUi())
         private set
 
+    /** Разовая проверка блокировки: id сервера → подпись. Пусто, пока кнопку не нажали. */
+    var blockChecks by mutableStateOf(mapOf<String, String>())
+        private set
+    var blockBusy by mutableStateOf(setOf<String>())
+        private set
+    var riskNotes by mutableStateOf(mapOf<String, String>())
+        private set
+
     private val gate = Mutex()
     private var loop: Job? = null
     private var foreground = false
@@ -153,6 +164,7 @@ class MonitorViewModel(
     private var trafficReady = false
     private var phoneTicks = 0
     private val switchLines = ArrayDeque<String>()
+    private val riskSeen = mutableMapOf<String, Long>()
 
     init {
         val cached = SnapshotCache.load(snapshotFile)
@@ -484,6 +496,74 @@ class MonitorViewModel(
 
     fun setRuWatch(on: Boolean) = store.update { it.copy(ruWatch = on) }
 
+    fun setRuRisk(pct: Int) = store.update { it.copy(ruRiskPct = pct.coerceIn(1, 100)) }
+
+    fun checkBlock(server: ServerSummary) {
+        val host = server.host?.trim().orEmpty()
+        if (host.isEmpty()) return
+        val id = server.localId ?: "dash:${server.name}"
+        if (id in blockBusy) return
+        viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) { blockBusy = blockBusy + id }
+            val port = settings.imported.firstOrNull { it.id == server.localId }?.port ?: 22
+            val verdict = BlockCheckProbe.check(host, port)
+            val title = Advice.blockTitle(verdict)
+            withContext(Dispatchers.Main) {
+                blockBusy = blockBusy - id
+                blockChecks = blockChecks + (id to title)
+            }
+        }
+    }
+
+    fun ruDomainsText(): String {
+        val domains = mutableListOf<String>()
+        for (snap in localSnaps.values) {
+            for (c in snap.ruClients) domains.addAll(c.top)
+            for (c in snap.dns.clients) domains.addAll(c.domains.map { it.domain })
+        }
+        return Advice.ruDomains(domains).joinToString("\n")
+    }
+
+    fun ruAppsText(): String = Advice.formatApps(phone.apps)
+
+    fun ruAppsJson(): String = Advice.formatPackagesJson(phone.apps)
+
+    fun exportSettings(passphrase: String): String {
+        val payload = kotlinx.serialization.json.Json { encodeDefaults = true }
+            .encodeToString(AppSettings.serializer(), settings)
+        return SettingsBackup.seal(payload, passphrase)
+    }
+
+    fun importSettings(text: String, passphrase: String) {
+        val plain = SettingsBackup.open(text, passphrase)
+        val next = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString(AppSettings.serializer(), plain)
+        store.update { next.normalized() }
+    }
+
+    private fun noteLocalRisk(srv: ImportedServer, detail: ServerDetail) {
+        val pct = curSettings().ruRiskPct
+        val now = System.currentTimeMillis()
+        var lastLine: String? = null
+        for (c in detail.dns.clients) {
+            val domains = c.domains.map { it.domain }
+            val ru = c.domains.filter { RuTraffic.domainIsRu(it.domain) }.sumOf { it.count }
+            val hit = Advice.assess(c.client, srv.country.ifBlank { null }, ru, c.total, domains, pct) ?: continue
+            val key = srv.id + "\n" + hit.client
+            if (!Advice.allowEvent(riskSeen[key], now)) continue
+            riskSeen[key] = now
+            val text = "Клиент ${hit.client} на ${srv.name}: ${hit.reason}"
+            lastLine = text
+            if (curSettings().notifyChanges) org.amnezia.monitor.widget.notifyText(getApplication(), text)
+        }
+        if (lastLine != null) {
+            val line = lastLine
+            viewModelScope.launch(Dispatchers.Main) { riskNotes = riskNotes + (srv.id to line) }
+        }
+    }
+
+    private fun curSettings(): AppSettings = settings
+
     fun setBackgroundPoll(on: Boolean) = store.update { it.copy(backgroundPoll = on) }
 
     fun setBackgroundMinutes(minutes: Int) = store.update { it.copy(backgroundMinutes = minutes) }
@@ -685,6 +765,7 @@ class MonitorViewModel(
                                         localSnaps[srv.id] = polled.detail
                                     }
                                     history.record(srv.id, historySample(polled, prevTs))
+                                    noteLocalRisk(srv, polled.detail)
                                     val ordered = synchronized(results) {
                                         results[index] = polled.summary
                                         results.filterNotNull()

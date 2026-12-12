@@ -89,9 +89,18 @@ class Config:
     geoip: bool = False                                # страна сервера по IP через ip-api.com (appearance.geoip)
     cascade: object = None                             # cascade.CascadeCfg; по умолчанию выключен
     ru_watch: bool = False                             # снимки conntrack: только после кнопки, по умолчанию выключено
+    ru_risk_pct: float = 20.0                          # доля РФ-трафика, после которой пишем предупреждение
 
 
 _PORT_ITEM_RE = re.compile(r"^(\d{1,5})(?:/(tcp|udp|tls))?$", re.I)
+
+
+def _risk_pct(value) -> float:
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        return 20.0
+    return min(100.0, max(1.0, pct))
 
 
 def parse_port_list(value) -> list:
@@ -241,6 +250,7 @@ def load_config(path: str, allow_empty: bool = False) -> Config:
         geoip=bool((raw.get("appearance") or {}).get("geoip", False)),
         cascade=_load_cascade(raw, [s.name for s in servers]),
         ru_watch=bool((raw.get("ru_watch") or {}).get("enabled", False)),
+        ru_risk_pct=_risk_pct(raw.get("ru_risk_pct", 20)),
     )
 
 # ---------------------------------------------------------------------------
@@ -1562,9 +1572,42 @@ def process(store: Store, cfg: Config, r: PollResult) -> list:
     else:
         new["awg_ifaces"] = prev.get("awg_ifaces") or {}
 
+    if up_now:
+        for subject, msg in _risk_messages(cfg, r, store):
+            ev("ru_risk", subject, msg)
+
     store.set_state(state_key, new)
     store.commit()
     return events
+
+
+def _risk_messages(cfg: Config, r: PollResult, store: Store) -> list:
+    """Предупреждения о российском трафике на зарубежном сервере. Ошибки разбора не роняют опрос."""
+    try:
+        import risk_alert
+        import ru_traffic
+        import theme
+        srv = next((s for s in cfg.servers if s.name == r.server), None)
+        country = (getattr(srv, "country", None) or "") if srv else ""
+        if not country:
+            country = theme.detect_country(r.server, "", "", False)[0]
+        buckets = {}
+        for e in r.dns or []:
+            if ip_is_nat(e.get("ip") or ""):
+                continue
+            client = e.get("client") or ""
+            slot = buckets.setdefault(client, {"n": 0, "ru": 0, "doms": []})
+            slot["n"] += 1
+            dom = e.get("domain") or ""
+            if dom:
+                slot["doms"].append(dom)
+                if ru_traffic.domain_is_ru(dom):
+                    slot["ru"] += 1
+        return risk_alert.pending(
+            store, r.server, country, r.ts, buckets, getattr(cfg, "ru_risk_pct", 20.0))
+    except Exception:
+        log.error("предупреждение о риске не записалось")
+        return []
 
 # ---------------------------------------------------------------------------
 # Уведомления

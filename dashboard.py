@@ -187,6 +187,7 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                               "/api/settings/trust-hostkey", "/api/blocks/check", "/api/blocks/local",
                               "/api/appearance", "/api/settings/cascade-import",
                               "/api/ru-watch", "/api/ru-list", "/api/ru-install",
+                              "/api/settings/export", "/api/settings/import",
                               "/api/tune/diagnose", "/api/tune/apply") and u.path not in UPDATE_POSTS:
                 return self._json({"error": "not found"}, 404)
             if not self._settings_guard():
@@ -198,6 +199,10 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
             try:
                 if u.path == "/api/settings":
                     return self._json(settings.save(payload))
+                if u.path == "/api/settings/export":
+                    return self._json(settings.export_backup(payload))
+                if u.path == "/api/settings/import":
+                    return self._json(settings.import_backup(payload))
                 if u.path == "/api/appearance":
                     return self._json(settings.appearance(payload))
                 if u.path == "/api/ru-watch":
