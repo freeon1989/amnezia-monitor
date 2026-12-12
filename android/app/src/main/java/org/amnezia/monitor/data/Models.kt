@@ -47,6 +47,8 @@ data class AppSettings(
     val backgroundMinutes: Int = 30,
     /** Локальное уведомление, если сервер упал или сменился вердикт блокировки. */
     val notifyChanges: Boolean = false,
+    /** Код страны закреплённой героини. Пусто — авто по серверу или VPN. */
+    val themeOverride: String = "",
     /** Доля российского трафика на зарубежном сервере, после которой пишем предупреждение. */
     val ruRiskPct: Int = 20,
 ) {

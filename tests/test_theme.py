@@ -129,14 +129,14 @@ class Config(unittest.TestCase):
             self.assertEqual((cfg.animations, cfg.geoip), (False, True))
             view = st.public_view(raw)
             self.assertEqual(view["servers"][0]["country"], "se")
-            self.assertEqual(view["appearance"], {"animations": False, "geoip": True})
+            self.assertEqual(view["appearance"], {"animations": False, "geoip": True, "theme_override": ""})
             self.assertIn({"code": "se", "name": "Швеция"}, view["countries"])
 
     def test_defaults(self):
         p = Path(tempfile.mkdtemp()) / "servers.yaml"
         st.write_raw(p, {"servers": [{"name": "a", "host": "203.0.113.1", "password": "x"}]})
         cfg = am.load_config(str(p))
-        self.assertEqual((cfg.animations, cfg.geoip, cfg.servers[0].country), (True, False, ""))
+        self.assertEqual((cfg.animations, cfg.geoip, cfg.theme_override, cfg.servers[0].country), (True, False, "", ""))
 
 
 class HTTP(unittest.TestCase):
@@ -187,7 +187,14 @@ class HTTP(unittest.TestCase):
     def test_page_csp_and_meta(self):
         code, body, h = self.req("GET", "/", token=None)
         self.assertIn("img-src 'self' data:", h["Content-Security-Policy"])
-        self.assertIn('"animations": true', body.decode())
+        page = body.decode()
+        self.assertIn('"animations": true', page)
+        self.assertIn("Галерея девушек", page)
+        self.assertIn("Выбрать эту тему", page)
+        self.assertIn("Авто по серверу / VPN", page)
+        self.assertIn("window.__GALLERY__", page)
+        tabs, stage, srv = page.find('id="tabs"'), page.find('id="stage"'), page.find('id="srvBody"')
+        self.assertTrue(0 < tabs < stage < srv)
 
     def test_servers_have_theme(self):
         srv = {s["name"]: s for s in json.loads(self.req("GET", "/api/servers")[1])}
@@ -200,7 +207,17 @@ class HTTP(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/appearance", {"animations": "no"})[0], 400)
         code, body, _ = self.req("POST", "/api/appearance", {"animations": False})
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(body)["appearance"], {"animations": False, "geoip": False})
+        self.assertEqual(json.loads(body)["appearance"], {"animations": False, "geoip": False, "theme_override": ""})
+        code, body, _ = self.req("POST", "/api/appearance", {"theme_override": "jp"})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["appearance"]["theme_override"], "jp")
+        self.assertEqual(self.holder.get().theme_override, "jp")
+        self.assertIn('"theme_override": "jp"', self.req("GET", "/", token=None)[1].decode())
+        self.assertEqual(self.req("POST", "/api/appearance", {"theme_override": "sweden"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/appearance", {"theme_override": "is"})[0], 400)
+        code, body, _ = self.req("POST", "/api/appearance", {"theme_override": ""})
+        self.assertEqual(json.loads(body)["appearance"]["theme_override"], "")
+        self.assertEqual(self.holder.get().theme_override, "")
         self.assertEqual(self.polls, [])                       # без внеочередного опроса серверов
         raw = st.read_raw(self.cfgp)
         self.assertEqual(raw["appearance"]["animations"], False)
@@ -218,25 +235,53 @@ if __name__ == "__main__":
     unittest.main(verbosity=2)
 
 
-def test_android_theme_data_in_sync():
-    """android/.../ThemeData.kt и ThemeRes.kt сгенерированы из theme.py и не устарели."""
-    import subprocess
-    import sys
-    from pathlib import Path
+class Gallery(unittest.TestCase):
+    def test_sixty_three_heroines_and_english_names(self):
+        rows = theme.heroine_gallery()
+        self.assertEqual(len(rows), 63)
+        self.assertEqual({r["code"] for r in rows}, set(theme.THEMES) - {"default"})
+        self.assertEqual(set(theme.EN_NAMES), set(theme.THEMES))
+        se = next(r for r in rows if r["code"] == "se")
+        self.assertEqual((se["name"], se["name_en"]), ("Швеция", "Sweden"))
+        self.assertTrue(se["heroine"].endswith("/heroine_se.webp"))
+        self.assertTrue(se["background"].endswith("/bg_se.webp"))
+        jp = next(r for r in rows if r["name_en"] == "Japan")
+        self.assertEqual(jp["code"], "jp")
 
-    root = Path(__file__).resolve().parent.parent
-    script = root / "scripts" / "gen_android_theme.py"
-    r = subprocess.run([sys.executable, str(script), "--check"], cwd=root, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    def test_theme_override_codes(self):
+        self.assertEqual(theme.normalize_theme_override(" SE "), "se")
+        self.assertEqual(theme.normalize_theme_override(""), "")
+        self.assertEqual(theme.normalize_theme_override("auto"), "")
+        self.assertEqual(theme.normalize_theme_override("default"), "")
+        for bad in ("sweden", "is", "Germany", 1):
+            with self.assertRaises(ValueError):
+                theme.normalize_theme_override(bad)
 
+    def test_android_theme_data_in_sync(self):
+        """android/.../ThemeData.kt и ThemeRes.kt сгенерированы из theme.py и не устарели."""
+        import subprocess
+        root = Path(__file__).resolve().parent.parent
+        script = root / "scripts" / "gen_android_theme.py"
+        r = subprocess.run([sys.executable, str(script), "--check"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-def test_dashboard_stage_fills_and_has_load_rings():
-    html = (__import__("pathlib").Path(__file__).resolve().parent.parent / "dashboard.html").read_text(encoding="utf-8")
-    assert "max-height:640px" not in html
-    assert "object-fit:contain" in html
-    assert "globe-flag" in html and "id=\"gfA\"" in html
-    assert "id=\"ringCpu\"" in html and "id=\"ringMem\"" in html
-    assert "function setStageLoad" in html
-    assert 'id="cast"' in html and "cast-hero" in html and "function applyCast" in html
-    assert "display:none" not in html.split("@media (max-width:1100px)")[1].split("@media")[0] or ".stage{order:-1" in html
-    assert ".stage{order:-1" in html
+    def test_dashboard_hero_banner_is_at_top(self):
+        html = (Path(__file__).resolve().parent.parent / "dashboard.html").read_text(encoding="utf-8")
+        self.assertNotIn("max-height:640px", html)
+        self.assertIn("object-fit:contain", html)
+        self.assertIn("globe-flag", html)
+        self.assertIn('id="gfA"', html)
+        self.assertIn('id="ringCpu"', html)
+        self.assertIn('id="ringMem"', html)
+        self.assertIn("function setStageLoad", html)
+        self.assertIn('id="cast"', html)
+        self.assertIn("cast-hero", html)
+        self.assertIn("function applyCast", html)
+        self.assertIn("hero-banner", html)
+        self.assertNotIn(".stage{order:-1", html)
+        tabs, stage, srv = html.find('id="tabs"'), html.find('id="stage"'), html.find('id="srvBody"')
+        self.assertLess(tabs, stage)
+        self.assertLess(stage, srv)
+        self.assertIn("Галерея девушек", html)
+        self.assertIn("Выбрать эту тему", html)
+        self.assertIn("Авто по серверу / VPN", html)

@@ -175,9 +175,19 @@ fun SettingsScreen(vm: MonitorViewModel, onBack: () -> Unit) {
                 onCountry = { countryFor = it },
             )
             UpdateCard(vm)
+            var gallery by remember { mutableStateOf(false) }
+            if (gallery) {
+                HeroineGallery(
+                    pinned = CountryDetect.pinCode(settings.themeOverride),
+                    onDismiss = { gallery = false },
+                    onPin = vm::setThemeOverride,
+                    onAuto = { vm.setThemeOverride("") },
+                )
+            }
             AppearanceCard(
                 animations = settings.animations,
                 geoip = settings.geoip,
+                onGallery = { gallery = true },
                 onAnimations = vm::setAnimations,
                 onGeoip = vm::setGeoip,
             )
@@ -455,7 +465,13 @@ private fun EndpointForm(
 }
 
 @Composable
-private fun AppearanceCard(animations: Boolean, geoip: Boolean, onAnimations: (Boolean) -> Unit, onGeoip: (Boolean) -> Unit) {
+private fun AppearanceCard(
+    animations: Boolean,
+    geoip: Boolean,
+    onAnimations: (Boolean) -> Unit,
+    onGeoip: (Boolean) -> Unit,
+    onGallery: () -> Unit,
+) {
     Card(colors = CardDefaults.cardColors(containerColor = Card), border = GlassBorder, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Оформление", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
@@ -474,6 +490,11 @@ private fun AppearanceCard(animations: Boolean, geoip: Boolean, onAnimations: (B
             }
             Text(
                 "Только для импортированных серверов без выбранной страны, если её не видно по названию. IP-адрес (без паролей и ключей) уходит на ip-api.com, ответ хранится 30 дней. По умолчанию выключено. Для серверов из панели ПК страну берёт сама панель.",
+                color = Muted, style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = onGallery) { Text("Галерея девушек") }
+            Text(
+                "63 героини стран. «Выбрать эту тему» закрепляет оформление, «Авто по серверу / VPN» снова берёт страну сервера или выхода VPN.",
                 color = Muted, style = MaterialTheme.typography.bodySmall,
             )
         }

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,9 +57,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.amnezia.monitor.HeroBannerUi
 import org.amnezia.monitor.data.ThemeInfo
 import kotlin.math.PI
 import kotlin.math.sin
@@ -321,6 +326,89 @@ fun HeroStage(
             Text(
                 if (theme.country.isNotEmpty()) "сервер · ${theme.country.uppercase()}" else "neon latex",
                 color = accent2, letterSpacing = 2.sp, fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+/**
+ * Баннер под вкладками: фон страны, героиня целиком (голова не обрезается),
+ * флаг, русское имя и строка про сервер или VPN поверх тёмного градиента.
+ */
+@Composable
+fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
+    val theme = banner.theme
+    val shape = RoundedCornerShape(22.dp)
+    val accent = Color(theme.accent)
+    Box(
+        modifier.fillMaxWidth().height(220.dp).clip(shape).border(1.dp, accent.copy(alpha = 0.38f), shape),
+    ) {
+        Image(
+            painterResource(backgroundRes(theme.key)),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xF005040F), Color(0xD205040F), Color(0x6605040F), Color(0x1405040F)),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0x4005040F), Color.Transparent, Color(0xCC05040F))),
+            ),
+        )
+        if (banner.fanKeys.size > 1) {
+            Box(Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.58f)) {
+                banner.fanKeys.forEachIndexed { i, key ->
+                    Image(
+                        painterResource(heroineRes(key)),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomCenter,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(bottom = 6.dp)
+                            .fillMaxHeight(0.90f)
+                            .fillMaxWidth(0.46f)
+                            .offset(x = (i * 28).dp)
+                            .zIndex((banner.fanKeys.size - i).toFloat()),
+                    )
+                }
+            }
+        } else {
+            Image(
+                painterResource(heroineRes(theme.key)),
+                contentDescription = banner.title,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomEnd,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).fillMaxHeight(0.90f).fillMaxWidth(0.44f),
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (banner.fanKeys.size > 1) 0.48f else 0.56f).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (theme.country.isNotEmpty() && banner.fanKeys.size <= 1) FlagImage(theme.country, 44.dp)
+            Text(
+                banner.title,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                banner.subtitle,
+                color = Color(0xFFEFEAFF),
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

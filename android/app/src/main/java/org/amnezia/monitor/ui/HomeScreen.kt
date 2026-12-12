@@ -5,12 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,11 +39,8 @@ import org.amnezia.monitor.data.HostKeyMismatch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import org.amnezia.monitor.HomeUi
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.blockLabel
@@ -80,8 +73,21 @@ fun HomeScreen(
     blockChecks: Map<String, String> = emptyMap(),
     blockBusy: Set<String> = emptySet(),
     riskNotes: Map<String, String> = emptyMap(),
-    heroKey: String? = null,
+    banner: org.amnezia.monitor.HeroBannerUi = org.amnezia.monitor.HeroBannerUi(
+        org.amnezia.monitor.data.CountryDetect.DEFAULT, "Amnezia", "neon latex",
+    ),
+    themeOverride: String = "",
+    onThemeOverride: (String) -> Unit = {},
 ) {
+    var gallery by remember { mutableStateOf(false) }
+    if (gallery) {
+        HeroineGallery(
+            pinned = org.amnezia.monitor.data.CountryDetect.pinCode(themeOverride),
+            onDismiss = { gallery = false },
+            onPin = onThemeOverride,
+            onAuto = { onThemeOverride("") },
+        )
+    }
     var confirm by remember { mutableStateOf<ServerSummary?>(null) }
     confirm?.let { srv ->
         val mm = srv.hostKey
@@ -136,6 +142,9 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    TextButton(onClick = { gallery = true }) {
+                        Text("Галерея девушек", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    }
                     IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, contentDescription = "Обновить") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Настройки") }
                 },
@@ -153,6 +162,19 @@ fun HomeScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item {
+                    val ids = listOf(ALL, PHONE) + home.servers.map { it.localId ?: "dash:${it.name}" }
+                    val selected = ids.indexOf(home.selectedTab).coerceAtLeast(0)
+                    ScrollableTabRow(selectedTabIndex = selected, containerColor = Color.Transparent, edgePadding = 0.dp) {
+                        Tab(selected = home.selectedTab == ALL, onClick = { onSelectTab(ALL) }, text = { Text("Все серверы") })
+                        Tab(selected = home.selectedTab == PHONE, onClick = { onSelectTab(PHONE) }, text = { Text("VPN на телефоне") })
+                        home.servers.forEach { server ->
+                            val id = server.localId ?: "dash:${server.name}"
+                            Tab(selected = home.selectedTab == id, onClick = { onSelectTab(id) }, text = { Text(server.name) })
+                        }
+                    }
+                }
+                item(key = "hero-banner") { HeroBanner(banner) }
                 if (!home.hasEndpoint && home.selectedTab != PHONE) {
                     item { WelcomeCard(onSettings) }
                 }
@@ -181,18 +203,6 @@ fun HomeScreen(
                         )
                     }
                 }
-                item {
-                    val ids = listOf(ALL, PHONE) + home.servers.map { it.localId ?: "dash:${it.name}" }
-                    val selected = ids.indexOf(home.selectedTab).coerceAtLeast(0)
-                    ScrollableTabRow(selectedTabIndex = selected, containerColor = Color.Transparent, edgePadding = 0.dp) {
-                        Tab(selected = home.selectedTab == ALL, onClick = { onSelectTab(ALL) }, text = { Text("Все серверы") })
-                        Tab(selected = home.selectedTab == PHONE, onClick = { onSelectTab(PHONE) }, text = { Text("VPN на телефоне") })
-                        home.servers.forEach { server ->
-                            val id = server.localId ?: "dash:${server.name}"
-                            Tab(selected = home.selectedTab == id, onClick = { onSelectTab(id) }, text = { Text(server.name) })
-                        }
-                    }
-                }
                 if (home.selectedTab == PHONE) {
                     phoneVpnSection(
                         phone, onPhoneFilter, onPhoneWindow, onPhoneQuery, onSpeedTest, onOpenUsageSettings,
@@ -204,36 +214,6 @@ fun HomeScreen(
                         if (best != null) {
                             Card(colors = CardDefaults.cardColors(containerColor = Indigo.copy(alpha = 0.16f)), modifier = Modifier.fillMaxWidth()) {
                                 Text(best.text, color = TextMain, modifier = Modifier.padding(14.dp))
-                            }
-                        }
-                    }
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "Все серверы",
-                                color = TextMain,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            val keys = home.servers.map { it.theme?.key ?: "default" }
-                                .distinct()
-                                .filter { it != "default" }
-                                .ifEmpty { listOf("default") }
-                                .take(4)
-                            Box(Modifier.fillMaxWidth().height(112.dp)) {
-                                keys.forEachIndexed { i, key ->
-                                    Image(
-                                        painterResource(heroineRes(key)),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Fit,
-                                        alignment = Alignment.BottomCenter,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .offset(x = (i * 64).dp)
-                                            .height(112.dp)
-                                            .zIndex((keys.size - i).toFloat()),
-                                    )
-                                }
                             }
                         }
                     }
@@ -273,9 +253,6 @@ fun HomeScreen(
                         risk = riskNotes[server.localId],
                     )
                 }
-                }
-                if (heroKey != null && home.selectedTab != ALL) {
-                    item(key = "country-heroine") { CountryHeroine(heroKey) }
                 }
             }
         }
@@ -406,19 +383,5 @@ private fun HostKeyBlock(mm: HostKeyMismatch, onTrust: () -> Unit) {
         Text("Сейчас:", color = Muted, style = MaterialTheme.typography.labelMedium)
         Text("${mm.new.type} ${mm.new.fingerprint}", color = TextMain, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = onTrust) { Text("Доверять новому ключу", color = Red) }
-    }
-}
-
-/** Героиня страны внизу списка: под карточками, текст не перекрывает. */
-@Composable
-private fun CountryHeroine(key: String) {
-    Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.BottomCenter) {
-        Image(
-            painterResource(heroineRes(key)),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            alignment = Alignment.BottomCenter,
-            modifier = Modifier.height(360.dp),
-        )
     }
 }

@@ -62,6 +62,13 @@ import java.io.ByteArrayOutputStream
 import java.util.ArrayDeque
 import java.util.UUID
 
+data class HeroBannerUi(
+    val theme: ThemeInfo,
+    val title: String,
+    val subtitle: String,
+    val fanKeys: List<String> = emptyList(),
+)
+
 data class HomeUi(
     val servers: List<ServerSummary> = emptyList(),
     val loading: Boolean = false,
@@ -497,12 +504,18 @@ class MonitorViewModel(
 
     /** Изменились только поля оформления — опрос не перезапускаем. */
     private fun appearanceOnly(a: AppSettings, b: AppSettings): Boolean =
-        a.copy(animations = b.animations, geoip = b.geoip, imported = a.imported.map { it.copy(country = "") }) ==
-            b.copy(imported = b.imported.map { it.copy(country = "") })
+        a.copy(
+            animations = b.animations,
+            geoip = b.geoip,
+            themeOverride = b.themeOverride,
+            imported = a.imported.map { it.copy(country = "") },
+        ) == b.copy(imported = b.imported.map { it.copy(country = "") })
 
     fun setAnimations(on: Boolean) = store.update { it.copy(animations = on) }
 
     fun setGeoip(on: Boolean) = store.update { it.copy(geoip = on) }
+
+    fun setThemeOverride(code: String) = store.update { it.copy(themeOverride = CountryDetect.pinCode(code)) }
 
     fun setRuWatch(on: Boolean) = store.update { it.copy(ruWatch = on) }
 
@@ -612,25 +625,69 @@ class MonitorViewModel(
         }
     }
 
-    /** Тема главного экрана: вкладка сервера — его страна, «VPN на телефоне» — страна выхода активного VPN. */
-    fun homeTheme(): ThemeInfo {
-        val tab = home.selectedTab
-        if (tab == ALL_TAB) return CountryDetect.DEFAULT
-        if (tab == PHONE_TAB) {
-            val cc = phone.exit?.countryCode?.trim()?.lowercase(java.util.Locale.US).orEmpty()
-            return if (cc.isNotEmpty()) CountryDetect.themeFor(null, manual = cc) else CountryDetect.DEFAULT
-        }
-        val s = home.servers.firstOrNull { (it.localId ?: "dash:${it.name}") == tab } ?: return CountryDetect.DEFAULT
-        return s.theme ?: CountryDetect.themeFor(s.name, settings.imported.firstOrNull { it.id == s.localId }?.country)
+    /** Закреплённая героиня или null, если оформление следует за сервером / VPN. */
+    fun pinnedTheme(): ThemeInfo? {
+        val pin = CountryDetect.pinCode(settings.themeOverride)
+        return if (pin.isEmpty()) null else CountryDetect.theme(pin, "manual")
     }
 
-    /** Героиня внизу главного экрана: на вкладке сервера и на «VPN на телефоне», если известна страна выхода. */
-    fun homeHeroKey(): String? {
+    /** Тема экрана с учётом ручного выбора в галерее. */
+    fun visualTheme(auto: ThemeInfo): ThemeInfo = pinnedTheme() ?: auto
+
+    /** Тема главного экрана: баннер (сервер, VPN или закреплённая героиня). */
+    fun homeTheme(): ThemeInfo = homeBanner().theme
+
+    /** Баннер героини под вкладками. На «Все серверы» — веер стран, на «VPN на телефоне» — выход или default. */
+    fun homeBanner(): HeroBannerUi {
+        val pin = pinnedTheme()
+        val auto = autoBanner()
+        if (pin == null) return auto
+        return auto.copy(theme = pin, fanKeys = emptyList(), title = pin.countryName.ifBlank { "Amnezia" },
+            subtitle = "тема выбрана вручную")
+    }
+
+    private fun autoBanner(): HeroBannerUi {
         val tab = home.selectedTab
-        if (tab == ALL_TAB) return null
-        val t = homeTheme()
-        if (tab == PHONE_TAB && t.country.isEmpty()) return null
-        return t.key
+        if (tab == PHONE_TAB) {
+            val exit = PhoneVpn.shownVpnExit(
+                phone.tunnel.active, phone.exit, phone.exitBoundKey, phone.tunnel.iface, phone.tunnel.addresses,
+            )
+            if (exit != null) {
+                val t = CountryDetect.themeFor(null, manual = exit.countryCode)
+                val place = listOfNotNull(exit.city?.takeIf { it.isNotBlank() }, exit.ip.takeIf { it.isNotBlank() })
+                    .joinToString(" · ")
+                val title = t.countryName.ifBlank {
+                    PhoneVpn.russianCountryName(exit.countryCode, exit.country)
+                }.ifBlank { "Amnezia" }
+                return HeroBannerUi(t, title, if (place.isBlank()) "VPN активен" else "VPN · $place")
+            }
+            val sub = if (phone.tunnel.active) "VPN активен" else "VPN не подключён"
+            return HeroBannerUi(CountryDetect.DEFAULT, "Amnezia", sub)
+        }
+        if (tab == ALL_TAB) {
+            val keys = home.servers.map { it.theme?.key ?: "default" }.distinct().filter { it != "default" }
+                .ifEmpty { listOf("default") }.take(4)
+            val names = keys.mapNotNull { key ->
+                val name = if (key == "default") "" else CountryDetect.theme(key, "name").countryName
+                name.ifBlank { null }
+            }
+            val first = keys.first()
+            val theme = if (first == "default") CountryDetect.DEFAULT else CountryDetect.theme(first, "name")
+            val fan = if (keys.size > 1 && first != "default") keys else emptyList()
+            val sub = if (names.isEmpty()) "сводка серверов" else names.joinToString(" · ")
+            return HeroBannerUi(theme, "Все серверы", sub, fan)
+        }
+        val s = home.servers.firstOrNull { (it.localId ?: "dash:${it.name}") == tab }
+            ?: return HeroBannerUi(CountryDetect.DEFAULT, "Amnezia", "neon latex")
+        val t = s.theme ?: CountryDetect.themeFor(s.name, settings.imported.firstOrNull { it.id == s.localId }?.country)
+        val bits = mutableListOf(s.name)
+        when (s.status) {
+            "up" -> bits += "онлайн"
+            "down" -> bits += "недоступен"
+            "nodata" -> bits += "нет данных"
+        }
+        s.tcpMs?.let { bits += org.amnezia.monitor.data.fmtMs(it) }
+        return HeroBannerUi(t, t.countryName.ifBlank { "Amnezia" }, bits.joinToString(" · "))
     }
 
     /** Тема для экрана сервера (по имени из панели или id импортированного). */

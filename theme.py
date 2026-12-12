@@ -99,6 +99,74 @@ THEMES = {
     "nz": ("Новая Зеландия", "#2f5be8", "#e8364a", "rgba(47,91,232,0.5)"),
 }
 
+# Английские названия — поиск в «Галерее девушек» (русское имя, English, код ISO).
+EN_NAMES = {
+    "default": "Amnezia",
+    "se": "Sweden",
+    "us": "United States",
+    "at": "Austria",
+    "kz": "Kazakhstan",
+    "nl": "Netherlands",
+    "ru": "Russia",
+    "pl": "Poland",
+    "de": "Germany",
+    "fr": "France",
+    "gb": "United Kingdom",
+    "fi": "Finland",
+    "in": "India",
+    "il": "Israel",
+    "hk": "Hong Kong",
+    "gl": "Greenland",
+    "dk": "Denmark",
+    "no": "Norway",
+    "ee": "Estonia",
+    "be": "Belgium",
+    "ie": "Ireland",
+    "lu": "Luxembourg",
+    "ch": "Switzerland",
+    "bg": "Bulgaria",
+    "hu": "Hungary",
+    "md": "Moldova",
+    "ro": "Romania",
+    "sk": "Slovakia",
+    "ua": "Ukraine",
+    "cz": "Czechia",
+    "al": "Albania",
+    "gr": "Greece",
+    "es": "Spain",
+    "it": "Italy",
+    "cy": "Cyprus",
+    "pt": "Portugal",
+    "rs": "Serbia",
+    "si": "Slovenia",
+    "hr": "Croatia",
+    "az": "Azerbaijan",
+    "ge": "Georgia",
+    "ae": "United Arab Emirates",
+    "tr": "Turkey",
+    "uz": "Uzbekistan",
+    "kr": "South Korea",
+    "jp": "Japan",
+    "vn": "Vietnam",
+    "id": "Indonesia",
+    "my": "Malaysia",
+    "sg": "Singapore",
+    "th": "Thailand",
+    "ph": "Philippines",
+    "ar": "Argentina",
+    "br": "Brazil",
+    "ca": "Canada",
+    "co": "Colombia",
+    "mx": "Mexico",
+    "pe": "Peru",
+    "cl": "Chile",
+    "eg": "Egypt",
+    "ng": "Nigeria",
+    "za": "South Africa",
+    "au": "Australia",
+    "nz": "New Zealand",
+}
+
 # Страны без своей героини: общая героиня, но свой флаг и название (все 63 страны Amnezia Premium теперь со своей героиней)
 COUNTRY_NAMES = {
     "by": "Беларусь",
@@ -211,6 +279,41 @@ def normalize_country(value) -> str:
     if not re.match(r"^[a-z]{2}$", v):
         raise ValueError("Страна: двухбуквенный код (например, de) или пусто = автоматически")
     return v
+
+
+def normalize_theme_override(value) -> str:
+    """Ручная героиня: код из THEMES (не default) или пусто = авто по серверу / VPN."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("theme_override: ожидается строка")
+    v = value.strip().lower()
+    if v in ("", "auto", "авто", "default"):
+        return ""
+    if v not in THEMES:
+        raise ValueError("theme_override: код страны со своей героиней или пусто")
+    return v
+
+
+def heroine_gallery() -> list:
+    """63 страны со своей героиней: русское и английское имя, флаг, портрет, фон."""
+    rows = []
+    for code, (name, accent, accent2, glow) in THEMES.items():
+        if code == "default":
+            continue
+        rows.append({
+            "code": code,
+            "name": name,
+            "name_en": EN_NAMES.get(code, ""),
+            "flag": _flag_url(code),
+            "heroine": f"/theme/heroines/heroine_{code}.webp",
+            "background": f"/theme/backgrounds/bg_{code}.webp",
+            "accent": accent,
+            "accent2": accent2,
+            "glow": glow,
+        })
+    rows.sort(key=lambda r: r["name"])
+    return rows
 
 
 def by_name(name: str) -> Optional[str]:

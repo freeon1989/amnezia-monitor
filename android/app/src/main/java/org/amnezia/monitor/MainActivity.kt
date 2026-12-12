@@ -92,12 +92,13 @@ private fun MonitorApp(vm: MonitorViewModel) {
     }
     // Оформление: тема открытого сервера (на главной и в настройках — общая «Amnezia»)
     val entry by nav.currentBackStackEntryAsState()
-    val theme = when (entry?.destination?.route) {
+    val autoTheme = when (entry?.destination?.route) {
         "local/{id}" -> vm.themeFor(null, entry?.arguments?.getString("id"))
         "server/{name}" -> vm.themeFor(entry?.arguments?.getString("name"), null)
         "home" -> vm.homeTheme()
         else -> CountryDetect.DEFAULT
     }
+    val theme = if (entry?.destination?.route == "home") autoTheme else vm.visualTheme(autoTheme)
     val anim = vm.settings.animations && systemAnimationsOn()
     val accent by animateColorAsState(Color(theme.accent), tween(if (anim) 900 else 0), label = "accent")
     val accent2 by animateColorAsState(Color(theme.accent2), tween(if (anim) 900 else 0), label = "accent2")
@@ -117,7 +118,9 @@ private fun MonitorApp(vm: MonitorViewModel) {
             val clipboard = LocalClipboardManager.current
             HomeScreen(
                 home = vm.home,
-                heroKey = vm.homeHeroKey(),
+                banner = vm.homeBanner(),
+                themeOverride = vm.settings.themeOverride,
+                onThemeOverride = vm::setThemeOverride,
                 onRefresh = {
                     if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone()
                     else {

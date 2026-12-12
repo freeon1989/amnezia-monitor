@@ -71,6 +71,24 @@ class CountryDetectTest {
     }
 
     @Test
+    fun gallerySearchAndPin() {
+        assertEquals(64, ThemeData.EN_NAMES.size)
+        assertEquals("Sweden", ThemeData.EN_NAMES["se"])
+        assertEquals("Japan", ThemeData.EN_NAMES["jp"])
+        assertEquals(63, CountryDetect.heroineCodes().size)
+        assertFalse(CountryDetect.heroineCodes().contains("default"))
+        assertTrue(CountryDetect.galleryHit("se", "шве"))
+        assertTrue(CountryDetect.galleryHit("se", "Swe"))
+        assertTrue(CountryDetect.galleryHit("jp", "JP"))
+        assertFalse(CountryDetect.galleryHit("se", "япон"))
+        assertEquals("se", CountryDetect.pinCode(" SE "))
+        assertEquals("", CountryDetect.pinCode("auto"))
+        assertEquals("", CountryDetect.pinCode("default"))
+        assertEquals("", CountryDetect.pinCode("is"))
+        assertEquals("", CountryDetect.pinCode("sweden"))
+    }
+
+    @Test
     fun normalize() {
         assertEquals("de", CountryDetect.normalize(" DE "))
         assertEquals("", CountryDetect.normalize("Germany"))
