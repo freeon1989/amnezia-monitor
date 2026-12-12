@@ -302,9 +302,13 @@ private fun AppsHeader(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onCopyApps) { Text("Копировать список РФ-приложений") }
-            OutlinedButton(onClick = onShareApps) { Text("Экспорт для AmneziaVPN") }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCopyApps, modifier = Modifier.fillMaxWidth()) {
+                Text("Копировать список РФ-приложений", maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(onClick = onShareApps, modifier = Modifier.fillMaxWidth()) {
+                Text("Экспорт для AmneziaVPN", maxLines = 1, softWrap = false)
+            }
         }
         OutlinedTextField(
             value = phone.query,

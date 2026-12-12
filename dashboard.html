@@ -571,7 +571,7 @@ async function load(){
     }
     if(current!==ALL && (!current || !servers.find(s=>s.name===current))) current = servers.length? servers[0].name : null;
     renderTabs(); renderHome(); renderCascade();
-    if(current===ALL) applyCast(stageThemes());
+    if(current===ALL){ const vt=vpnTheme(); vpnThemeKey = vt ? vt.key : ""; if(vt) applyTheme(vt); else applyCast(stageThemes()); }
     else applyTheme(current ? themeOf(current) : DEFAULT_THEME);
     const body = $("srvBody");
     if(current===ALL){ if(body) body.hidden = true; }
@@ -1828,6 +1828,19 @@ function renderUpdate(){
 }
 
 let localVpn = null;
+let vpnThemeKey = "";
+/** Тема страны активного локального VPN (фон и героиня) — на вкладке «Все серверы». */
+function vpnTheme(){
+  const c = localVpn && localVpn.active && localVpn.country;
+  return (c && c.theme && c.theme.key && c.theme.key!=="default") ? c.theme : null;
+}
+function syncVpnTheme(){
+  if(current!==ALL || view==="settings") return;
+  const vt = vpnTheme(), key = vt ? vt.key : "";
+  if(key===vpnThemeKey) return;
+  vpnThemeKey = key;
+  if(vt) applyTheme(vt); else applyCast(stageThemes());
+}
 async function loadLocalVpn(force){
   if(STATIC) return;
   try{ localVpn = await getJSON("/api/local-vpn"+(force?"?refresh=1":"")); }
@@ -1841,7 +1854,7 @@ async function loadLocalVpn(force){
 function renderLocalVpn(){
   const el = $("localVpn"); if(!el) return;
   const v = localVpn;
-  if(!v || !v.active){ el.innerHTML = ""; return; }
+  if(!v || !v.active){ el.innerHTML = ""; syncVpnTheme(); return; }
   const c = v.country;
   if(!c || !c.country){
     el.innerHTML = '<button type="button" class="vpn-pill" id="vpnPill">VPN активен</button>';
@@ -1854,6 +1867,7 @@ function renderLocalVpn(){
     el.innerHTML = `<button type="button" class="vpn-pill" id="vpnPill" title="${esc(tip)}">${mark}<span>VPN: ${esc(c.country)}${place}</span></button>`;
   }
   const b = $("vpnPill"); if(b) b.onclick = () => loadLocalVpn(true);
+  syncVpnTheme();
 }
 if(!STATIC){ loadLocalVpn(false); setInterval(()=>loadLocalVpn(false), 8000); }
 

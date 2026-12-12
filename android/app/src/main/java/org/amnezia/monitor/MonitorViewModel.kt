@@ -612,6 +612,27 @@ class MonitorViewModel(
         }
     }
 
+    /** Тема главного экрана: вкладка сервера — его страна, «VPN на телефоне» — страна выхода активного VPN. */
+    fun homeTheme(): ThemeInfo {
+        val tab = home.selectedTab
+        if (tab == ALL_TAB) return CountryDetect.DEFAULT
+        if (tab == PHONE_TAB) {
+            val cc = phone.exit?.countryCode?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+            return if (cc.isNotEmpty()) CountryDetect.themeFor(null, manual = cc) else CountryDetect.DEFAULT
+        }
+        val s = home.servers.firstOrNull { (it.localId ?: "dash:${it.name}") == tab } ?: return CountryDetect.DEFAULT
+        return s.theme ?: CountryDetect.themeFor(s.name, settings.imported.firstOrNull { it.id == s.localId }?.country)
+    }
+
+    /** Героиня внизу главного экрана: на вкладке сервера и на «VPN на телефоне», если известна страна выхода. */
+    fun homeHeroKey(): String? {
+        val tab = home.selectedTab
+        if (tab == ALL_TAB) return null
+        val t = homeTheme()
+        if (tab == PHONE_TAB && t.country.isEmpty()) return null
+        return t.key
+    }
+
     /** Тема для экрана сервера (по имени из панели или id импортированного). */
     fun themeFor(name: String?, localId: String?): ThemeInfo {
         val s = home.servers.firstOrNull { if (localId != null) it.localId == localId else it.localId == null && it.name == name }

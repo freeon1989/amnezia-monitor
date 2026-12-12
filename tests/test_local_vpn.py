@@ -214,3 +214,12 @@ class Geo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExitTheme(unittest.TestCase):
+    def test_exit_country_gets_theme(self):
+        import local_vpn
+        e = local_vpn.parse_exit({"ip": "203.0.113.5", "country_code": "JP", "country_name": "Japan"}, 1.0)
+        self.assertEqual(e["theme"]["key"], "jp")
+        self.assertEqual(e["theme"]["heroine"], "/theme/heroines/heroine_jp.webp")
+        self.assertEqual(e["theme"]["background"], "/theme/backgrounds/bg_jp.webp")
