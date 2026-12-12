@@ -41,6 +41,7 @@ import org.amnezia.monitor.data.Advice
 import org.amnezia.monitor.data.BlockCheckProbe
 import org.amnezia.monitor.data.PhoneVpn
 import org.amnezia.monitor.data.PhoneVpnProbe
+import org.amnezia.monitor.data.PollMerge
 import org.amnezia.monitor.data.SettingsBackup
 import org.amnezia.monitor.data.RuTraffic
 import org.amnezia.monitor.data.SnapshotCache

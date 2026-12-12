@@ -80,8 +80,9 @@ object SshProbe {
         val repo = BookHostKeys(knownKeys, server.port)
         var reused = sessions[server.id]?.isConnected == true
         var attempt = 0
-        try {
-            while (true) {
+        val result = try {
+            var done: LocalPoll? = null
+            while (done == null) {
                 try {
                     val cached = sessions[server.id]
                     val session = if (reused && cached != null && cached.isConnected) {
@@ -90,7 +91,7 @@ object SshProbe {
                         connect(server, repo).also { sessions[server.id] = it }
                     }
                     val measured = tcp ?: tcpLatency(server.host, server.port, 4_000)
-                    return readServer(server, session, measured, prev, nowMs, ruWatch, ruNets)
+                    done = readServer(server, session, measured, prev, nowMs, ruWatch, ruNets)
                 } catch (e: Exception) {
                     closeSession(server.id)
                     if (!PollMerge.retryReused(reused, attempt) || repo.mismatch != null) throw e
@@ -98,6 +99,7 @@ object SshProbe {
                     attempt++
                 }
             }
+            done
         } catch (e: Exception) {
             val mm = repo.mismatch
             if (mm != null) {
@@ -113,6 +115,7 @@ object SshProbe {
             knownKeys.clear()
             knownKeys.putAll(repo.keys)
         }
+        return result
     }
 
     fun tcpLatency(host: String, port: Int, timeoutMs: Int): Double? {
