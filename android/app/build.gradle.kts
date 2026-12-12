@@ -13,8 +13,8 @@ android {
         applicationId = "org.amnezia.monitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.1.2"
+        versionCode = 22
+        versionName = "2.1.3"
     }
 
     // Релизная подпись только если CI передал ключ. Локально без секретов release
