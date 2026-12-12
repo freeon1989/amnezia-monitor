@@ -114,7 +114,7 @@ class Versions(unittest.TestCase):
 
     def test_app_version_consistent(self):
         from version import __version__
-        self.assertEqual(__version__, "2.1.0")
+        self.assertEqual(__version__, "2.1.1")
         import blockcheck
         self.assertEqual(blockcheck.APP_VERSION, __version__)
 
@@ -547,7 +547,7 @@ class UpdateHTTP(unittest.TestCase):
         self.assertIn("updBanner", page)
         self.assertIn("Проверить обновления", page)
         code, s = self.req("GET", "/api/settings")
-        self.assertEqual(s["version"], "2.1.0")
+        self.assertEqual(s["version"], "2.1.1")
 
     def test_check_loop_runs_and_stops(self):
         stop = threading.Event()
