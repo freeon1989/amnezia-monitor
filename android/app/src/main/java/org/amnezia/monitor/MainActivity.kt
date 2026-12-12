@@ -95,6 +95,7 @@ private fun MonitorApp(vm: MonitorViewModel) {
     val theme = when (entry?.destination?.route) {
         "local/{id}" -> vm.themeFor(null, entry?.arguments?.getString("id"))
         "server/{name}" -> vm.themeFor(entry?.arguments?.getString("name"), null)
+        "home" -> vm.homeTheme()
         else -> CountryDetect.DEFAULT
     }
     val anim = vm.settings.animations && systemAnimationsOn()
@@ -116,6 +117,7 @@ private fun MonitorApp(vm: MonitorViewModel) {
             val clipboard = LocalClipboardManager.current
             HomeScreen(
                 home = vm.home,
+                heroKey = vm.homeHeroKey(),
                 onRefresh = {
                     if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone()
                     else {

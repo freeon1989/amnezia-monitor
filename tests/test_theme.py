@@ -28,7 +28,7 @@ class Detection(unittest.TestCase):
                  "Paris": "fr", "Helsinki": "fi", "Нью-Дели": "in", "Тель-Авив": "il", "Гонконг": "hk",
                  "Charlotte": "us", "USA-1": "us",
                  # короткие слова — только целиком
-                 "Ukraine": None, "Неделя-тест": None, "Swedbank": None, "test1": None, "": None}
+                 "Ukraine": "ua", "Токио-1": "jp", "Dubai": "ae", "Sydney": "au", "Неделя-тест": None, "Swedbank": None, "test1": None, "": None}
         for name, cc in cases.items():
             self.assertEqual(theme.by_name(name), cc, name)
 
@@ -41,14 +41,17 @@ class Detection(unittest.TestCase):
         t = theme.theme_for("test1")
         self.assertEqual(t["key"], "default")
         self.assertIsNone(t["flag"])
-        t = theme.theme_for("x", manual="es")             # флаг есть, своей героини нет -> общая
-        self.assertEqual((t["key"], t["flag"], t["country_name"]), ("default", "/theme/flags/es.svg", "Испания"))
+        t = theme.theme_for("x", manual="is")             # флаг есть, своей героини нет -> общая
+        self.assertEqual((t["key"], t["flag"], t["country_name"]), ("default", "/theme/flags/is.svg", "Исландия"))
+        t = theme.theme_for("x", manual="es")
+        self.assertEqual((t["key"], t["heroine"]), ("es", "/theme/heroines/heroine_es.webp"))
         t = theme.theme_for("x", manual="se")
         self.assertEqual(t["heroine"], "/theme/heroines/heroine_se.webp")
         t = theme.theme_for("x", manual="zz")             # неизвестный код: без флага, без падения
         self.assertIsNone(t["flag"])
 
     def test_assets_complete(self):
+        self.assertEqual(len(theme.THEMES), 64)          # 63 страны Amnezia Premium + default
         for key in theme.THEMES:
             self.assertTrue((theme.ASSETS_DIR / "heroines" / f"heroine_{key}.webp").is_file(), key)
             bg = theme.ASSETS_DIR / "backgrounds" / f"bg_{key}.webp"
@@ -62,7 +65,7 @@ class Detection(unittest.TestCase):
         self.assertEqual(theme.asset("/theme/heroines/heroine_se.webp")[1], "image/webp")
         self.assertEqual(theme.asset("/theme/backgrounds/bg_se.webp")[1], "image/webp")
         self.assertEqual(theme.theme_for("Svecia")["background"], "/theme/backgrounds/bg_se.webp")
-        self.assertEqual(theme.theme_for("x", manual="es")["background"], "/theme/backgrounds/bg_default.webp")
+        self.assertEqual(theme.theme_for("x", manual="is")["background"], "/theme/backgrounds/bg_default.webp")
         for bad in ("/theme/flags/../dashboard.svg", "/theme/flags/se.webp", "/theme/heroines/heroine_se.svg", "/theme/backgrounds/bg_se.svg",
                     "/theme/other/x.svg", "/theme/flags/SE.svg", "/theme/flags/nope.svg", "/theme/flags/%2e%2e.svg"):
             self.assertIsNone(theme.asset(bad), bad)

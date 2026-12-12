@@ -80,6 +80,7 @@ fun HomeScreen(
     blockChecks: Map<String, String> = emptyMap(),
     blockBusy: Set<String> = emptySet(),
     riskNotes: Map<String, String> = emptyMap(),
+    heroKey: String? = null,
 ) {
     var confirm by remember { mutableStateOf<ServerSummary?>(null) }
     confirm?.let { srv ->
@@ -273,6 +274,9 @@ fun HomeScreen(
                     )
                 }
                 }
+                if (heroKey != null && home.selectedTab != ALL) {
+                    item(key = "country-heroine") { CountryHeroine(heroKey) }
+                }
             }
         }
     }
@@ -402,5 +406,19 @@ private fun HostKeyBlock(mm: HostKeyMismatch, onTrust: () -> Unit) {
         Text("Сейчас:", color = Muted, style = MaterialTheme.typography.labelMedium)
         Text("${mm.new.type} ${mm.new.fingerprint}", color = TextMain, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = onTrust) { Text("Доверять новому ключу", color = Red) }
+    }
+}
+
+/** Героиня страны внизу списка: под карточками, текст не перекрывает. */
+@Composable
+private fun CountryHeroine(key: String) {
+    Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.BottomCenter) {
+        Image(
+            painterResource(heroineRes(key)),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomCenter,
+            modifier = Modifier.height(360.dp),
+        )
     }
 }

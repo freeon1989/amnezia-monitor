@@ -288,6 +288,8 @@ def parse_exit(data, now: float) -> Optional[dict]:
         "city": city,
         "flag": flag_emoji(code),
         "flag_url": flag_url(code),
+        # тема страны выхода (фон и героиня), как у сервера с этой страной
+        "theme": theme.theme_for("", manual=code.lower()),
         "at": now,
     }
 
