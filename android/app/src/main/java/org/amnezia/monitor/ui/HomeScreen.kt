@@ -122,8 +122,9 @@ fun HomeScreen(
                         val sub = when {
                             home.selectedTab == PHONE && phone.sampling -> "туннель обновляется..."
                             home.selectedTab == PHONE && phone.sampledAt != null -> "туннель ${fmtClock(phone.sampledAt)}"
-                            home.fromCache && home.refreshing && home.cachedAt != null ->
+                            home.quietRefresh && home.fromCache && home.cachedAt != null ->
                                 "кэш от ${fmtClock(home.cachedAt)} · обновление..."
+                            home.quietRefresh -> "обновление..."
                             home.refreshing && home.servers.isNotEmpty() -> "обновление..."
                             home.updatedAt != null -> "обновлено ${fmtClock(home.updatedAt)}"
                             home.endpointLabel.isNotBlank() -> home.endpointLabel
@@ -362,6 +363,7 @@ private fun ServerCard(
                 Text(if (checking) "Проверяем…" else "Проверить блокировку")
             }
             checkText?.let { Text(it, color = TextMain, style = MaterialTheme.typography.bodySmall) }
+            server.staleNote?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
             val blk = blockLabel(server.blockVerdict)
             if (blk != null) {
                 val color = when (server.blockVerdict) {
