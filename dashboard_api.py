@@ -213,7 +213,24 @@ def _exposure_summary(ifaces: dict) -> dict:
     return {"exposure": best.get("exposure"), "exposure_note": best.get("note")}
 
 
+def db_row(row) -> dict:
+    return dict(row) if row is not None else {}
+
+
+def poll_view(row) -> dict:
+    d = db_row(row)
+    if not d:
+        return {}
+    return {
+        "ssh_ok": d.get("ssh_ok"), "error": d.get("error"), "tcp_ms": d.get("tcp_ms"),
+        "cpu": d.get("cpu_pct"), "mem": d.get("mem_pct"),
+        "peers_online": d.get("peers_online"), "peers_total": d.get("peers_total"),
+        "rx_bps": d.get("rx_bps"), "tx_bps": d.get("tx_bps"), "ts": d.get("ts"),
+    }
+
+
 def _api_servers(store, cfg, now: float) -> list:
+    import poll_policy
     out, hosts = [], _hosts(cfg)
     for n in server_names(store, cfg):
         last = store.db.execute("SELECT * FROM polls WHERE server=? ORDER BY ts DESC LIMIT 1", (n,)).fetchone()
@@ -225,12 +242,20 @@ def _api_servers(store, cfg, now: float) -> list:
         if not last:
             out.append({"name": n, "host": hosts.get(n), "status": "nodata", "block": block, **exp})
             continue
+        prev_ok = None
+        if not last["ssh_ok"]:
+            prev_ok = store.db.execute(
+                "SELECT * FROM polls WHERE server=? AND ssh_ok=1 ORDER BY ts DESC LIMIT 1", (n,)).fetchone()
+        shown = poll_policy.present_poll(poll_view(last), poll_view(prev_ok) if prev_ok else None)
+        age_ts = shown["age_ts"] or last["ts"]
         out.append({
             "name": n, "host": hosts.get(n),
-            "status": "up" if last["ssh_ok"] else "down",
-            "age": round(now - last["ts"]), "tcp_ms": last["tcp_ms"], "cpu": last["cpu_pct"],
-            "mem": last["mem_pct"], "peers_online": last["peers_online"], "peers_total": last["peers_total"],
-            "rx_bps": last["rx_bps"], "tx_bps": last["tx_bps"], "error": last["error"], "block": block,
+            "status": shown["status"],
+            "age": round(now - age_ts), "tcp_ms": shown["tcp_ms"], "cpu": shown["cpu"],
+            "mem": shown["mem"], "peers_online": shown["peers_online"], "peers_total": shown["peers_total"],
+            "rx_bps": shown["rx_bps"], "tx_bps": shown["tx_bps"], "error": shown["error"],
+            "stale": shown["stale"], "stale_error": shown["stale_error"],
+            "block": block,
             **exp,
         })
     return out
@@ -395,19 +420,22 @@ def api_server(store, cfg, name: str, now: Optional[float] = None, hours: float 
     # --- текущее состояние берём из последнего успешного опроса
     last_ok = last if last["ssh_ok"] else db.execute(
         "SELECT * FROM polls WHERE server=? AND ssh_ok=1 ORDER BY ts DESC LIMIT 1", (name,)).fetchone()
+    import poll_policy
+    shown = poll_policy.present_poll(
+        poll_view(last),
+        poll_view(last_ok) if last_ok and not last["ssh_ok"] else None,
+    )
     cur = {
-        "status": "up" if last["ssh_ok"] else "down", "error": last["error"], "age": round(now - last["ts"]),
-        "tcp_ms": last["tcp_ms"], "ping_ms": last["ping_ms"],
+        "status": shown["status"], "error": shown["error"], "age": round(now - (shown["age_ts"] or last["ts"])),
+        "tcp_ms": shown["tcp_ms"], "ping_ms": last["ping_ms"] if last["ssh_ok"] else (last_ok["ping_ms"] if last_ok else None),
         "availability": round(100.0 * ok / total, 1) if total else None,
         "latency_avg": round(sum(lats) / len(lats), 1) if lats else None,
+        "stale": shown["stale"], "stale_error": shown["stale_error"],
     }
     if last_ok:
         cur.update({"uptime_s": last_ok["uptime_s"], "load1": last_ok["load1"], "nproc": last_ok["nproc"],
                     "cpu": last_ok["cpu_pct"], "mem": last_ok["mem_pct"], "mem_used": last_ok["mem_used"],
-                    "mem_total": last_ok["mem_total"], "rx_bps": last_ok["rx_bps"], "tx_bps": last_ok["tx_bps"],
-                    "stale": not last["ssh_ok"]})
-        if not last["ssh_ok"]:   # сервер недоступен — «текущей» скорости нет
-            cur["rx_bps"] = cur["tx_bps"] = None
+                    "mem_total": last_ok["mem_total"], "rx_bps": shown["rx_bps"], "tx_bps": shown["tx_bps"]})
     ref_ts = last_ok["ts"] if last_ok else last["ts"]
     containers = [dict(name=c["name"], type=c["type"], up=bool(c["up"]), status=c["status"]) for c in db.execute(
         "SELECT * FROM containers WHERE server=? AND ts=? ORDER BY name", (name, ref_ts))]

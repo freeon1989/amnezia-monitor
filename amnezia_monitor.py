@@ -25,6 +25,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -60,7 +61,7 @@ class ServerCfg:
     key_path: Optional[str] = None
     password: Optional[str] = field(default=None, repr=False)   # не попадает в repr/лог
     docker_cmd: str = "docker"
-    timeout: int = 10
+    timeout: int = 20
     notes: str = ""
     block_ports: list = field(default_factory=list)   # [(port, "tcp"|"tls"|"udp")] — доп. порты для проверки блокировок
     block_sni: Optional[str] = None                   # SNI для TLS-проверки портов Xray/Reality
@@ -218,7 +219,7 @@ def load_config(path: str, allow_empty: bool = False) -> Config:
         servers.append(ServerCfg(
             name=str(name), host=str(host), port=int(s.get("port", 22)),
             user=str(s.get("user", "root")), key_path=key_path, password=password,
-            docker_cmd=str(s.get("docker_cmd", "docker")), timeout=int(s.get("timeout", 10)),
+            docker_cmd=str(s.get("docker_cmd", "docker")), timeout=int(s.get("timeout", 20)),
             notes=str(s.get("notes") or ""), block_ports=block_ports,
             block_sni=(str(s["block_sni"]).strip() or None) if s.get("block_sni") else None,
             country=_country_code(s.get("country")),
@@ -1039,12 +1040,57 @@ class Runner:
         pass
 
 
+# Одна сессия на сервер. Замок не даёт двум потокам читать один transport.
+_SSH_SLOTS_GUARD = threading.Lock()
+_SSH_SLOTS: dict = {}
+
+
+def _ssh_alive(client) -> bool:
+    try:
+        transport = client.get_transport()
+        return transport is not None and transport.is_active()
+    except Exception:
+        return False
+
+
+def _ssh_slot(srv: ServerCfg) -> dict:
+    tag = hashlib.sha256((srv.password or "").encode("utf-8")).hexdigest()[:16] if srv.password else ""
+    key = (srv.host, int(srv.port), srv.user, srv.key_path or "", tag)
+    with _SSH_SLOTS_GUARD:
+        slot = _SSH_SLOTS.get(key)
+        if slot is None:
+            slot = {"lock": threading.Lock(), "client": None}
+            _SSH_SLOTS[key] = slot
+        return slot
+
+
 class SSHRunner(Runner):
     def __init__(self, srv: ServerCfg):
+        import poll_policy
+        self.srv = srv
+        self._connect_s, self._command_s = poll_policy.timeouts(srv.timeout)
+        self._slot = _ssh_slot(srv)
+        self._slot["lock"].acquire()
+        self._held = True
+        self._reused = False
+        try:
+            client = self._slot.get("client")
+            if client is not None and _ssh_alive(client):
+                self.client = client
+                self._reused = True
+            else:
+                self._drop_client()
+                self.client = self._connect()
+                self._slot["client"] = self.client
+        except Exception:
+            self._release()
+            raise
+
+    def _connect(self):
         import paramiko  # импорт здесь, чтобы --demo и тесты работали без paramiko
         import hostkeys
-        self.srv = srv
-        self.client = paramiko.SSHClient()
+        srv = self.srv
+        client = paramiko.SSHClient()
         # Ключи хостов проверяет hostkeys.VerifyPolicy: свой known_hosts программы, затем (только
         # чтение) ~/.ssh/known_hosts. В SSHClient ключи не загружаются, поэтому paramiko всегда
         # передаёт ключ сервера в политику — до входа, пароль на чужой ключ не уходит.
@@ -1052,44 +1098,76 @@ class SSHRunner(Runner):
         known, source = hostkeys.lookup(srv.host, srv.port)
         policy = hostkeys.VerifyPolicy(srv.host, srv.port, known, source,
                                        strict=os.environ.get("AMNEZIA_STRICT_HOSTKEY") == "1")
-        self.client.set_missing_host_key_policy(policy)
+        client.set_missing_host_key_policy(policy)
         try:
-            self.client.connect(
+            client.connect(
                 hostname=srv.host, port=srv.port, username=srv.user,
                 key_filename=srv.key_path or None, password=srv.password or None,
                 look_for_keys=not srv.password and not srv.key_path,
                 allow_agent=not srv.password,
-                timeout=srv.timeout, banner_timeout=srv.timeout, auth_timeout=srv.timeout,
+                timeout=self._connect_s, banner_timeout=self._connect_s, auth_timeout=self._connect_s,
                 disabled_algorithms=hostkeys.disabled_algorithms_for(known),
             )
         except paramiko.SSHException as e:
             # Сервер больше не предлагает ни одного из известных типов ключа: это тоже смена ключа.
             if known and "host key" in str(e).lower() and not isinstance(e, paramiko.AuthenticationException):
-                self.client.close()
-                new_key = hostkeys.fetch_server_key(srv.host, srv.port, timeout=srv.timeout)
+                client.close()
+                new_key = hostkeys.fetch_server_key(srv.host, srv.port, timeout=self._connect_s)
                 raise hostkeys.HostKeyMismatch(srv.host, srv.port, new_key,
                                                hostkeys.known_fingerprints(known), source,
                                                type_changed=True) from None
-            self.client.close()
+            client.close()
             raise
         except Exception:
-            self.client.close()
+            client.close()
             raise
         if policy.accepted_new is not None:
             try:
                 hostkeys.remember_first_key(srv.host, srv.port, policy.accepted_new)
             except Exception:
                 log.warning("Не удалось сохранить ключ хоста %s", srv.host)
+        return client
 
-    def run(self, cmd: str) -> tuple:
-        if not _ALLOWED_RE.match(cmd):
-            raise PermissionError(f"Команда не из белого списка read-only: {cmd!r}")
-        _, out, err = self.client.exec_command(cmd, timeout=self.srv.timeout)
+    def _drop_client(self):
+        client = self._slot.get("client")
+        self._slot["client"] = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def _release(self):
+        if self._held:
+            self._held = False
+            try:
+                self._slot["lock"].release()
+            except RuntimeError:
+                pass
+
+    def _exec(self, cmd: str) -> tuple:
+        _, out, err = self.client.exec_command(cmd, timeout=self._command_s)
         rc = out.channel.recv_exit_status()
         return rc, out.read().decode("utf-8", "replace"), err.read().decode("utf-8", "replace")
 
+    def run(self, cmd: str) -> tuple:
+        import poll_policy
+        if not _ALLOWED_RE.match(cmd):
+            raise PermissionError(f"Команда не из белого списка read-only: {cmd!r}")
+        try:
+            return self._exec(cmd)
+        except Exception as e:
+            if not poll_policy.should_retry(0, self._reused, e):
+                raise
+            self._drop_client()
+            self.client = self._connect()
+            self._slot["client"] = self.client
+            self._reused = False
+            return self._exec(cmd)
+
     def close(self):
-        self.client.close()
+        # Сессию не рвём: следующий опрос того же сервера переиспользует её под тем же замком.
+        self._release()
 
 
 def tcp_latency(host: str, port: int, timeout: float = 5.0) -> Optional[float]:
@@ -1289,14 +1367,17 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
             clients_map: dict, online_sec: int,
             probe: Optional[Callable[[ServerCfg], tuple]] = None,
             hop_targets: Optional[list] = None, ru_watch: bool = False) -> PollResult:
+    import poll_policy
     res = PollResult(server=srv.name, ts=now, ru_watch=bool(ru_watch))
     if probe is None:
-        res.tcp_ms = tcp_latency(srv.host, srv.port, srv.timeout)
+        res.tcp_ms = tcp_latency(srv.host, srv.port, poll_policy.TCP_S)
         res.ping_ms = icmp_ping(srv.host)
     else:
         res.tcp_ms, res.ping_ms = probe(srv)
     res.reachable = res.tcp_ms is not None or res.ping_ms is not None
-    if res.tcp_ms is None:
+    # Явный probe=(None, None) в тестах значит «сервер выключен» и SSH не трогаем.
+    # Живой опрос при закрытом порте всё равно пробует SSH: короткая проверка порта бывает ложной.
+    if probe is not None and res.tcp_ms is None:
         res.error = "SSH-порт недоступен"
         return res
     try:
@@ -1314,6 +1395,21 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
             cmd = READ_ONLY_COMMANDS[key].format(docker=srv.docker_cmd, **kw)
             rc, o, e = runner.run(cmd)
             return o if rc == 0 else ""
+
+        def soft(key, **kw):
+            """Доп. чтение. Ошибка или таймаут не делают сервер недоступным."""
+            try:
+                return out(key, **kw)
+            except Exception as e:
+                log.info("%s: пропуск %s (%s)", srv.name, key, type(e).__name__)
+                return ""
+
+        def soft_run(cmd: str):
+            try:
+                return runner.run(cmd)
+            except Exception as e:
+                log.info("%s: пропуск команды (%s)", srv.name, type(e).__name__)
+                return 1, "", ""
         res.uptime_s = parse_uptime_seconds(out("uptime"))
         res.load = parse_loadavg(out("loadavg"))
         try:
@@ -1334,10 +1430,10 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
             if c["type"] not in WG_TYPES or not c["up"]:
                 continue
             names = dict(clients_map)
-            names.update(parse_clients_table(out("clients", c=shlex.quote(c["name"]), t=c["type"])))
+            names.update(parse_clients_table(soft("clients", c=shlex.quote(c["name"]), t=c["type"])))
             # общий маппинг из конфига имеет приоритет над clientsTable
             names.update(clients_map)
-            dump = out("wg_dump", c=shlex.quote(c["name"]))
+            dump = soft("wg_dump", c=shlex.quote(c["name"]))
             if ports is not None:   # контейнер в сети хоста: порт известен только из listen-port
                 for lp in parse_wg_listen_ports(dump):
                     if not any(x["port"] == lp and x["proto"] == "udp" for x in ports):
@@ -1346,21 +1442,24 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                 p["container"] = c["name"]
                 p["client"] = names.get(p["pubkey"], p["pubkey"][:8] + "…")
                 res.peers.append(p)
-            rc_m, meta, _err_m = runner.run(READ_ONLY_COMMANDS["awg_meta"].format(
+            rc_m, meta, _err_m = soft_run(READ_ONLY_COMMANDS["awg_meta"].format(
                 docker=srv.docker_cmd, c=shlex.quote(c["name"])))
             params = awg_params_from_sources(dump, meta if rc_m == 0 else "")
             res.awg_ifaces[c["name"]] = classify_exposure(c["type"], params)
             if ru_watch:
-                _take_host_flows(res, runner, srv, c["name"], dump, meta if rc_m == 0 else "")
+                try:
+                    _take_host_flows(res, runner, srv, c["name"], dump, meta if rc_m == 0 else "")
+                except Exception as e:
+                    log.info("%s: пропуск conntrack (%s)", srv.name, type(e).__name__)
         res.ports = ports
         dns_c = next((c for c in res.containers if c["type"] == "dns" and c["up"]), None)
         if dns_c:
             q = shlex.quote(dns_c["name"])
             cmd = READ_ONLY_COMMANDS["dns_log"].format(docker=srv.docker_cmd, c=q, n=DNS_TAIL_LINES)
-            rc, captured, _err = runner.run(cmd)
+            rc, captured, _err = soft_run(cmd)
             info = interpret_dns_capture(captured or "", rc, now)
             if info["status"] == "no_log":
-                rc2, o, e = runner.run(READ_ONLY_COMMANDS["dns_docker_logs"].format(
+                rc2, o, e = soft_run(READ_ONLY_COMMANDS["dns_docker_logs"].format(
                     docker=srv.docker_cmd, c=q, n=DNS_TAIL_LINES))
                 logs = ((o or "") + "\n" + (e or "")).strip()
                 if rc2 != 0 and not logs:
@@ -1384,7 +1483,10 @@ def collect(srv: ServerCfg, runner_factory: Callable[[ServerCfg], Runner], now: 
                     ip_is_nat, now)
         if hop_targets and res.ssh_ok:
             import cascade
-            res.hops = cascade.collect_hops(runner, hop_targets)
+            try:
+                res.hops = cascade.collect_hops(runner, hop_targets)
+            except Exception as e:
+                log.info("%s: пропуск каскада (%s)", srv.name, type(e).__name__)
     except Exception as e:
         res.error = f"Ошибка опроса: {type(e).__name__}: {e}"
     finally:

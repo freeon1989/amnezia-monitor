@@ -384,7 +384,7 @@ html.noanim .petals{display:none}
 const STATIC = window.__DATA__ || null;
 const META = window.__META__ || {};
 let view = (META.settings && (location.hash==="#settings" || META.first_run)) ? "settings" : "dash";
-const REFRESH_MS = 15000;
+const REFRESH_MS = 60000;
 const ALL = "__all__";
 let servers = [], cascade = null, overview = null, current = (location.hash==="#settings"? null : decodeURIComponent(location.hash.slice(1))) || null, detail = null, dnsUser = null, dnsMode = "client", dnsSort = "n", dnsFilter = "", dnsPick = null, homeDnsQ = "", lastLoad = 0;
 function rememberTab(name){ try{ localStorage.setItem("amnezia.tab", name||""); }catch(e){} }
@@ -549,8 +549,11 @@ function makePetals(){
 }
 
 async function getJSON(url){ const r = await fetch(url, {cache:"no-store"}); if(!r.ok) throw new Error(r.status); return r.json(); }
+let loadBusy = false, loadAgain = false;
 async function load(){
   if(view==="settings") return;
+  if(loadBusy){ loadAgain = true; return; }
+  loadBusy = true;
   try{
     if(STATIC){ servers = STATIC.servers; cascade = STATIC.cascade || null; }
     else {
@@ -577,6 +580,10 @@ async function load(){
     }
     lastLoad = Date.now(); $("pulse").style.background="var(--green)";
   }catch(e){ $("upd").textContent="нет связи с агентом ("+e.message+")"; $("pulse").style.background="var(--red)"; }
+  finally {
+    loadBusy = false;
+    if(loadAgain){ loadAgain = false; load(); }
+  }
 }
 function tick(){
   if(STATIC){ $("upd").textContent = "статичная копия от "+ddhhmm(STATIC.generated); $("pulse").style.display="none"; return; }
@@ -845,6 +852,7 @@ function renderTabs(){
   $("tabs").innerHTML = all + servers.map(s=>{
     let sub = s.status==="nodata" ? "нет данных" : s.status==="down" ? "недоступен" :
       `${s.peers_online??0}/${s.peers_total??0} онлайн · ${s.tcp_ms!=null?Math.round(s.tcp_ms)+" мс":"—"}`;
+    if(s.stale) sub += " · нет свежих данных";
     if(s.block && s.block.verdict==="blocked_ru") sub += " · 🚫 блокировка";
     const t = s.theme || DEFAULT_THEME;
     const badge = expBadge(s);
@@ -925,7 +933,7 @@ function renderDetail(){
     kpi("Трафик сейчас", `<span style="color:var(--down)">↓</span>${fmtR(c.tx_bps)}`, `<span style="color:var(--up)">↑</span> ${fmtR(c.rx_bps)}`);
 
   const memSub = c.mem_total? fmtB(c.mem_used)+" из "+fmtB(c.mem_total) : "";
-  $("res").innerHTML = (c.stale? `<div class="note" style="margin-bottom:10px">Показаны последние известные значения — сервер сейчас недоступен.</div>`:"") +
+  $("res").innerHTML = (c.stale? `<div class="note" style="margin-bottom:10px">${esc(c.stale_error||"Нет свежего опроса.")} Показаны последние известные значения.</div>`:"") +
     `<div class="gauges">${gauge(c.cpu,"CPU",c.nproc?c.nproc+" ядр.":"")}${gauge(c.mem,"Память",memSub)}</div>` +
     `<div class="meta"><span>CPU за 24 ч</span><span>макс. ${Math.round(Math.max(0,...(d.series.cpu||[]).filter(v=>v!=null)))}%</span></div>` +
     lineMini(d.series.cpu, "#22d3ee", 300, 40, 100) +
