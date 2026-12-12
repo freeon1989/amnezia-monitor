@@ -17,7 +17,7 @@ class CountryDetectTest {
             "Германия-1" to "de", "Amsterdam" to "nl", "London" to "gb", "UK-2" to "gb", "Варшава" to "pl",
             "Paris" to "fr", "Helsinki" to "fi", "Нью-Дели" to "in", "Тель-Авив" to "il", "Гонконг" to "hk",
             "Charlotte" to "us", "USA-1" to "us", "СПБ" to "ru",
-            "Ukraine" to null, "Неделя-тест" to null, "Swedbank" to null, "test1" to null, "" to null,
+            "Ukraine" to "ua", "Токио-1" to "jp", "Dubai" to "ae", "Sydney" to "au", "Неделя-тест" to null, "Swedbank" to null, "test1" to null, "" to null,
         )
         for ((name, cc) in cases) assertEquals(name, cc, CountryDetect.byName(name))
     }
@@ -38,9 +38,12 @@ class CountryDetectTest {
         assertEquals("se", se.key)
         assertEquals("Швеция", se.countryName)
         assertEquals(0xFF1E8FE0, se.accent)
-        val es = CountryDetect.themeFor("x", manual = "es")       // флаг есть, своей героини нет
-        assertEquals("default", es.key)
-        assertEquals("es", es.country)
+        val iceland = CountryDetect.themeFor("x", manual = "is")       // флаг есть, своей героини нет
+        assertEquals("default", iceland.key)
+        assertEquals("is", iceland.country)
+        assertEquals("Исландия", iceland.countryName)
+        val es = CountryDetect.themeFor("x", manual = "es")
+        assertEquals("es", es.key)
         assertEquals("Испания", es.countryName)
         val none = CountryDetect.themeFor("test1")
         assertEquals("default", none.key)
@@ -51,7 +54,7 @@ class CountryDetectTest {
 
     @Test
     fun themeDataComplete() {
-        assertEquals(15, ThemeData.THEMES.size)
+        assertEquals(64, ThemeData.THEMES.size)
         assertTrue(ThemeData.THEMES.containsKey("default"))
         val choices = CountryDetect.choices()
         assertEquals(choices.size, choices.map { it.first }.toSet().size)
