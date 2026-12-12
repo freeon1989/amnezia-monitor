@@ -37,6 +37,8 @@ import org.amnezia.monitor.data.ProbePrev
 import org.amnezia.monitor.data.ServerDetail
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.SettingsStore
+import org.amnezia.monitor.data.PhoneVpn
+import org.amnezia.monitor.data.PhoneVpnProbe
 import org.amnezia.monitor.data.RuTraffic
 import org.amnezia.monitor.data.SnapshotCache
 import org.amnezia.monitor.data.SshProbe
@@ -44,8 +46,10 @@ import org.amnezia.monitor.data.LocalHistory
 import org.amnezia.monitor.widget.BackgroundPoll
 import org.amnezia.monitor.widget.StatusWidget
 import java.io.File
+import org.amnezia.monitor.data.fmtClock
 import org.amnezia.monitor.data.friendlyError
 import java.io.ByteArrayOutputStream
+import java.util.ArrayDeque
 import java.util.UUID
 
 data class HomeUi(
@@ -118,6 +122,10 @@ class MonitorViewModel(
     var hostKeyMessage by mutableStateOf<String?>(null)
         private set
 
+    /** VPN на этом телефоне. Список приложений живёт только здесь и на экране. */
+    var phone by mutableStateOf(PhoneVpn.PhoneUi())
+        private set
+
     private val gate = Mutex()
     private var loop: Job? = null
     private var foreground = false
@@ -133,6 +141,18 @@ class MonitorViewModel(
     private val uiPrefs = app.getSharedPreferences("ui_state", android.content.Context.MODE_PRIVATE)
     private val geoPending = mutableSetOf<String>()
     private var dropSessions: Job? = null
+    private var phoneJob: Job? = null
+    private var speedJob: Job? = null
+    private val phoneGate = Mutex()
+    private var latencyBuf = emptyList<Double?>()
+    private var lastTraffic: PhoneVpn.TrafficPoint? = null
+    private var sessionRx = 0L
+    private var sessionTx = 0L
+    private var installedCache = emptyList<PhoneVpn.InstalledRef>()
+    private var trafficCache: Map<Int, Pair<Long, Long>>? = null
+    private var trafficReady = false
+    private var phoneTicks = 0
+    private val switchLines = ArrayDeque<String>()
 
     init {
         val cached = SnapshotCache.load(snapshotFile)
@@ -188,12 +208,16 @@ class MonitorViewModel(
             restartLoop()
         } else {
             loop?.cancel()
+            phoneJob?.cancel()
+            phoneJob = null
+            speedJob?.cancel()
             viewModelScope.launch(Dispatchers.IO) { history.save(force = true) }
             dropSessions = viewModelScope.launch {
                 delay(20_000)
                 if (!foreground) SshProbe.closeSessions()
             }
         }
+        syncPhoneWatch()
     }
 
     override fun onCleared() {
@@ -204,6 +228,143 @@ class MonitorViewModel(
     fun selectTab(id: String) {
         uiPrefs.edit().putString("home_tab", id).apply()
         home = home.copy(selectedTab = id)
+        syncPhoneWatch()
+    }
+
+    fun refreshPhone() {
+        viewModelScope.launch { samplePhone(full = true) }
+    }
+
+    fun setPhoneFilter(filter: PhoneVpn.AppFilter) {
+        phone = phone.copy(filter = filter)
+        publishPhoneApps()
+    }
+
+    fun setPhoneWindow(window: PhoneVpn.UsageWindow) {
+        phone = phone.copy(window = window)
+        trafficReady = false
+        viewModelScope.launch { samplePhone(full = false, reloadUsage = true) }
+    }
+
+    fun setPhoneQuery(query: String) {
+        phone = phone.copy(query = query.take(80))
+        publishPhoneApps()
+    }
+
+    /** Кнопка «Тест скорости». Сама не запускается. */
+    fun startSpeedTest() {
+        if (speedJob?.isActive == true) return
+        speedJob = viewModelScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) { phone = phone.copy(speedTesting = true, speedError = null) }
+            val (mbps, err) = PhoneVpnProbe.speedTest()
+            withContext(Dispatchers.Main) { phone = phone.copy(speedTesting = false, speedMbps = mbps, speedError = err) }
+        }
+    }
+
+    private fun syncPhoneWatch() {
+        val want = foreground && home.selectedTab == PHONE_TAB
+        if (!want) {
+            phoneJob?.cancel()
+            phoneJob = null
+            return
+        }
+        if (phoneJob?.isActive == true) return
+        lastTraffic = null
+        sessionRx = 0L
+        sessionTx = 0L
+        phoneTicks = 0
+        phoneJob = viewModelScope.launch {
+            phone = phone.copy(sampling = true, sessionRx = 0L, sessionTx = 0L, rxBps = null, txBps = null)
+            samplePhone(full = true)
+            while (isActive) {
+                delay(4_000)
+                samplePhone(full = false)
+            }
+        }
+    }
+
+    private fun publishPhoneApps() {
+        val traffic = if (phone.usageGranted) trafficCache else null
+        phone = phone.copy(apps = PhoneVpn.mergeApps(installedCache, traffic, phone.filter, phone.query))
+    }
+
+    private suspend fun samplePhone(full: Boolean, reloadUsage: Boolean = false) {
+        phoneGate.withLock {
+            val ctx = getApplication<Application>()
+            val now = System.currentTimeMillis()
+            val tunnel0 = PhoneVpnProbe.tunnel(ctx)
+            val rtt = PhoneVpnProbe.rtt()
+            val tunnel = tunnel0.copy(reachable = if (tunnel0.active) rtt != null else null)
+            val totals = PhoneVpnProbe.totals(now)
+            val step = PhoneVpn.stepTraffic(lastTraffic, totals, sessionRx, sessionTx)
+            if (totals.rxBytes >= 0 && totals.txBytes >= 0) lastTraffic = totals
+            sessionRx = step.sessionRx
+            sessionTx = step.sessionTx
+            latencyBuf = PhoneVpn.pushLatency(latencyBuf, rtt)
+            var exit = phone.exit
+            var exitError = phone.exitError
+            phoneTicks++
+            if (full || phoneTicks % 8 == 0) {
+                val looked = PhoneVpnProbe.lookupExit(now)
+                if (looked == null) {
+                    exitError = "не удалось узнать внешний адрес"
+                } else {
+                    exit = looked
+                    exitError = null
+                    val prev = uiPrefs.getString("exit_country", null)
+                    val sw = PhoneVpn.exitSwitch(prev, looked.country, now)
+                    if (sw != null) {
+                        switchLines.addFirst(PhoneVpn.exitSwitchLine(sw.from, sw.to, fmtClock(now).take(5)))
+                        while (switchLines.size > 8) switchLines.removeLast()
+                    }
+                    uiPrefs.edit().putString("exit_country", looked.country).apply()
+                }
+            }
+            val granted = PhoneVpnProbe.usageGranted(ctx)
+            if (full || installedCache.isEmpty()) {
+                installedCache = try {
+                    PhoneVpnProbe.installed(ctx)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            var usageError = phone.usageError
+            val windowMs = phone.window.ms
+            if (granted && (full || reloadUsage || !trafficReady)) {
+                val (map, err) = PhoneVpnProbe.usage(ctx, now - windowMs, now)
+                trafficCache = map
+                trafficReady = true
+                usageError = err
+            }
+            if (!granted) {
+                trafficCache = null
+                trafficReady = false
+                usageError = null
+            }
+            val lines = switchLines.toList()
+            val latency = latencyBuf
+            val jitter = PhoneVpn.jitterMs(latency)
+            withContext(Dispatchers.Main) {
+                val traffic = if (granted) trafficCache else null
+                phone = phone.copy(
+                    tunnel = tunnel,
+                    sampling = false,
+                    sampledAt = now,
+                    exit = exit,
+                    exitError = exitError,
+                    switches = lines,
+                    latency = latency,
+                    jitterMs = jitter,
+                    rxBps = step.rxBps,
+                    txBps = step.txBps,
+                    sessionRx = sessionRx,
+                    sessionTx = sessionTx,
+                    usageGranted = granted,
+                    usageError = usageError,
+                    apps = PhoneVpn.mergeApps(installedCache, traffic, phone.filter, phone.query),
+                )
+            }
+        }
     }
 
     /** Снимок прямого сервера с графиками и доступностью за выбранный период. */
@@ -711,6 +872,7 @@ class MonitorViewModel(
 
     companion object {
         const val ALL_TAB = "__all__"
+        const val PHONE_TAB = "__phone__"
 
         fun currentVersion(app: Application): String = try {
             app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0.0.0"

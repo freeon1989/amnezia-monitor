@@ -1,8 +1,10 @@
 package org.amnezia.monitor
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -111,13 +113,21 @@ private fun MonitorApp(vm: MonitorViewModel) {
         composable("home") {
             HomeScreen(
                 home = vm.home,
-                onRefresh = vm::pull,
+                onRefresh = {
+                    if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone() else vm.pull()
+                },
                 onOpen = open,
                 onSettings = { nav.navigate("settings") },
                 onTrustHostKey = vm::trustHostKey,
                 hostKeyMessage = vm.hostKeyMessage,
                 onDismissHostKeyMessage = vm::clearHostKeyMessage,
                 onSelectTab = vm::selectTab,
+                phone = vm.phone,
+                onPhoneFilter = vm::setPhoneFilter,
+                onPhoneWindow = vm::setPhoneWindow,
+                onPhoneQuery = vm::setPhoneQuery,
+                onSpeedTest = vm::startSpeedTest,
+                onOpenUsageSettings = { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
             )
         }
         composable("settings") {
