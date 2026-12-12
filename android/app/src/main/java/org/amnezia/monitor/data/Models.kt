@@ -47,6 +47,8 @@ data class AppSettings(
     val backgroundMinutes: Int = 30,
     /** Локальное уведомление, если сервер упал или сменился вердикт блокировки. */
     val notifyChanges: Boolean = false,
+    /** Доля российского трафика на зарубежном сервере, после которой пишем предупреждение. */
+    val ruRiskPct: Int = 20,
 ) {
     val active: Endpoint?
         get() = endpoints.firstOrNull { it.id == activeId } ?: endpoints.firstOrNull()
@@ -59,6 +61,7 @@ data class AppSettings(
             activeId = activeOk,
             intervalSec = intervalSec.coerceIn(15, 300),
             imported = imported.take(32),
+            ruRiskPct = ruRiskPct.coerceIn(1, 100),
         )
     }
 }

@@ -708,7 +708,9 @@ function renderHome(){
     const doms = (u.top||[]).map(d => `<div class="whoitem"><b>${esc(d.domain)}</b><span>${d.n}</span><span class="when">${d.last_ts?ddhhmm(d.last_ts):"—"}</span></div>`).join("");
     return `<details class="home-sec"><summary><b>${esc(u.client||"без имени")}</b> ${tag} <span style="color:var(--dim)">${esc(u.server||"")} · ${u.total} · ${when}</span></summary>${doms||`<div class="empty">нет доменов</div>`}</details>`;
   }).join("") : `<div class="empty">${(dns.off||[]).length && !(dns.clients||[]).length ? "Журналов с запросами нет." : "Нет строк по этому фильтру."}</div>`;
+  const best = (overview.best && overview.best.text) ? `<div class="msg ok" style="margin:0 0 10px">${esc(overview.best.text)}</div>` : "";
   box.innerHTML = `<h3 style="margin:0 0 8px"><span>Все серверы</span><span class="legend">сводка, шкала, DNS и российский трафик</span></h3>
+    ${best}
     ${tuneBtn}
     <div class="home-sec"><h3>Серверы</h3><div style="display:flex;flex-wrap:wrap;gap:8px">${sum || `<div class="empty">Серверов нет.</div>`}</div></div>
     <div class="home-sec"><h3>Блокировки и клиенты</h3>${(c.blocks||[]).length? `<div class="tl">${rows.join("")}</div>` : `<div class="empty">Проверок блокировок за сутки нет. Они не запускаются сами.</div>`}
@@ -722,6 +724,7 @@ function renderHome(){
     </div>
     <div class="home-sec"><h3>Российский трафик по клиентам</h3>
       ${ruBtns}
+      <div class="actions"><button type="button" class="btn sm ghost" id="ruCopy">Скопировать РФ-домены</button></div>
       <p style="color:var(--dim);font-size:12px;margin:8px 0">${esc(ru.note||"")}${ru.list_ready? " Список сетей РФ загружен ("+ru.list_networks+" сетей).":" Список сетей РФ не загружен: по IP страну не видим, считаются домены .ru/.рф/.su и известные сервисы."}</p>
       ${ru.enabled? "" : `<div class="note">Наблюдение выключено. Снимки conntrack не снимаются, пока не нажмёте кнопку. Конфиг VPN не меняется.</div>`}
       ${ruErr}
@@ -733,8 +736,26 @@ function renderHome(){
   box.querySelectorAll(".home-jump").forEach(btn => btn.onclick = () => select(btn.dataset.n));
   box.querySelectorAll(".ru-install").forEach(btn => btn.onclick = () => homeRuInstall(btn.dataset.name));
   const rt = $("ruToggle"); if(rt) rt.onclick = () => homeRu(!ru.enabled);
+  const rc = $("ruCopy"); if(rc) rc.onclick = () => copyRuDomains();
   const rl = $("ruList"); if(rl) rl.onclick = () => homeRuList();
   const tune = $("tuneOpen"); if(tune) tune.onclick = () => tuneOpen();
+}
+function copyRuDomains(){
+  const out = [];
+  const add = (raw) => {
+    let d = String(raw||"").toLowerCase().replace(/\.$/, "");
+    const parts = d.split(".").filter(Boolean);
+    const root = parts.length >= 2 ? parts.slice(-2).join(".") : d;
+    if(!root || root.indexOf(".") < 0) return;
+    if(!(root.endsWith(".ru") || root.endsWith(".su") || root.endsWith(".рф") || root.endsWith(".xn--p1ai"))) return;
+    if(out.indexOf(root) < 0) out.push(root);
+  };
+  (((overview||{}).ru||{}).clients||[]).forEach(c => (c.top||[]).forEach(t => add(t.label)));
+  (((overview||{}).dns||{}).clients||[]).forEach(u => (u.top||[]).forEach(d => add(d.domain)));
+  const text = out.join("\n");
+  if(!text){ alert("Российских доменов в сводке нет."); return; }
+  if(navigator.clipboard) navigator.clipboard.writeText(text).then(()=>alert("Скопировано доменов: "+out.length), ()=>prompt("Скопируйте домены:", text));
+  else prompt("Скопируйте домены:", text);
 }
 async function homeRu(enabled){
   if(!META.settings) return;
@@ -1510,6 +1531,7 @@ function renderSettings(){
         <div class="fld s6"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="g_bc" ${S.block_check && S.block_check.enabled? "checked":""}> Проверять блокировки в фоне</label>
           <span class="hint">С этого ПК и с узлов check-host.net (адреса серверов уходят этому сервису). Смена статуса появится в «Событиях».</span></div>
         <div class="fld s6"><label>Период фоновой проверки блокировок, часов</label><input id="g_bch" type="number" min="1" max="168" value="${esc(S.block_check? S.block_check.interval_hours : 6)}"><span class="hint">1–168, по умолчанию 6.</span></div>
+        <div class="fld s6"><label>Порог российского трафика для предупреждения, %</label><input id="g_risk" type="number" min="1" max="100" value="${esc(S.ru_risk_pct!=null? S.ru_risk_pct : 20)}"><span class="hint">На зарубежном сервере, если у клиента доля выше порога или есть банк, MAX, Госуслуги, налоги, МТС. По умолчанию 20. Само уведомления и conntrack не включает.</span></div>
       </div>
       <div class="actions"><button class="btn" onclick="saveGeneral()">Сохранить</button>
         ${S.telegram.has_token? `<button class="btn danger sm" onclick="saveGeneral(true)">Удалить токен</button>`:""}</div>
@@ -1539,6 +1561,18 @@ function renderSettings(){
         <div class="actions"><button class="btn ghost sm" onclick="importCascade()">Найти и подставить связки</button></div>
         ${S.cascadeImport? cascadeImportPreview(S.cascadeImport) : ""}
       </div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3>Перенос настроек</h3>
+      <p style="color:var(--dim);font-size:12px;margin:0 0 8px">Файл .amzbackup зашифрован парольной фразой (её никуда не отправляем и не пишем в журнал). Внутри — серверы и пароли SSH, чтобы перенести их на телефон. Фразу короче 8 символов не принимаем.</p>
+      <div class="form">
+        <div class="fld s6"><label>Парольная фраза</label><input id="bk_pass" type="password" autocomplete="new-password" placeholder="не короче 8 символов"></div>
+        <div class="fld s6"><label>Файл или текст .amzbackup</label><textarea id="bk_text" rows="4" placeholder="вставьте зашифрованный текст для импорта"></textarea></div>
+      </div>
+      <div class="actions">
+        <button class="btn sm" onclick="exportBackup()">Экспорт настроек (зашифровано)</button>
+        <button class="btn ghost sm" onclick="importBackup()">Импорт настроек</button>
+      </div>
+      <div id="bk_out"></div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Программа</h3>
       <div class="kv"><span>Папка данных</span><code>${esc(S.data_dir)}</code><span>Шифрование</span><span>${esc(S.encryption)}</span></div>
@@ -1622,6 +1656,7 @@ function payload(servers, general){
   const body = { servers, interval: general? +fv("g_int") : S.interval,
     telegram: general || {chat_id: S.telegram.chat_id} };
   if(general) body.block_check = {enabled: !!($("g_bc")||{}).checked, interval_hours: +fv("g_bch")||6};
+  if(general) body.ru_risk_pct = +fv("g_risk") || 20;
   return body;
 }
 const keep = s => ({orig_name:s.name, name:s.name, host:s.host, port:s.port, user:s.user, key_path:s.key_path, notes:s.notes, block_ports:s.block_ports||"", country:s.country||""});
@@ -1657,6 +1692,42 @@ function editRow(i){ const s=S.servers[i]; editing=Object.assign({orig_name:s.na
 async function delRow(i){
   const s=S.servers[i]; if(!confirm(`Удалить сервер «${s.name}» из мониторинга? История в базе сохранится.`)) return;
   testRes={}; await save(payload(S.servers.filter((_,j)=>j!==i).map(keep)), `Сервер «${s.name}» удалён.`);
+}
+async function exportBackup(){
+  const phrase = fv("bk_pass");
+  try{
+    const j = await api("POST", "/api/settings/export", {passphrase: phrase});
+    const box = $("bk_out");
+    const text = j.text || "";
+    if(box) box.innerHTML = `<textarea id="bk_ready" rows="6" readonly style="width:100%;margin-top:8px"></textarea>
+      <div class="actions"><button class="btn sm" id="bk_dl">Скачать .amzbackup</button>
+      <button class="btn ghost sm" id="bk_clip">Скопировать текст</button></div>
+      <div id="bk_qr"></div>
+      <p style="color:var(--dim);font-size:12px">Если текст короткий, ниже будет QR. Иначе сохраните файл или скопируйте текст и откройте его на телефоне.</p>`;
+    const qr = $("bk_qr");
+    if(qr && typeof j.qr === "string" && j.qr.indexOf("<svg") === 0) qr.innerHTML = j.qr;
+    const area = $("bk_ready"); if(area) area.value = text;
+    const dl = $("bk_dl");
+    if(dl) dl.onclick = () => {
+      const blob = new Blob([text], {type:"application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "amnezia-monitor.amzbackup"; a.click();
+    };
+    const clip = $("bk_clip");
+    if(clip) clip.onclick = () => { if(navigator.clipboard) navigator.clipboard.writeText(text); };
+    const pass = $("bk_pass"); if(pass) pass.value = "";
+  }catch(e){ alert(String(e.message||e)); }
+}
+async function importBackup(){
+  const phrase = fv("bk_pass");
+  const text = fv("bk_text").trim();
+  if(!confirm("Заменить серверы в настройках содержимым файла? Текущий список серверов будет перезаписан.")) return;
+  try{
+    S = await api("POST", "/api/settings/import", {passphrase: phrase, text});
+    const pass = $("bk_pass"); if(pass) pass.value = "";
+    setMsg = {ok:"Настройки импортированы."};
+    renderSettings();
+  }catch(e){ alert(String(e.message||e)); }
 }
 async function saveGeneral(clearTok){
   const g = {chat_id: fv("g_chat").trim(), token: clearTok? "" : fv("g_tok").trim(), clear_token: !!clearTok};

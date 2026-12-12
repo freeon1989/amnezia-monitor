@@ -67,6 +67,19 @@ fun HomeScreen(
     hostKeyMessage: String? = null,
     onDismissHostKeyMessage: () -> Unit = {},
     onSelectTab: (String) -> Unit = {},
+    phone: org.amnezia.monitor.data.PhoneVpn.PhoneUi = org.amnezia.monitor.data.PhoneVpn.PhoneUi(),
+    onPhoneFilter: (org.amnezia.monitor.data.PhoneVpn.AppFilter) -> Unit = {},
+    onPhoneWindow: (org.amnezia.monitor.data.PhoneVpn.UsageWindow) -> Unit = {},
+    onPhoneQuery: (String) -> Unit = {},
+    onSpeedTest: () -> Unit = {},
+    onOpenUsageSettings: () -> Unit = {},
+    onCopyApps: () -> Unit = {},
+    onShareApps: () -> Unit = {},
+    onCheckBlock: (ServerSummary) -> Unit = {},
+    onCopyDomains: () -> Unit = {},
+    blockChecks: Map<String, String> = emptyMap(),
+    blockBusy: Set<String> = emptySet(),
+    riskNotes: Map<String, String> = emptyMap(),
 ) {
     var confirm by remember { mutableStateOf<ServerSummary?>(null) }
     confirm?.let { srv ->
@@ -107,6 +120,8 @@ fun HomeScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         val sub = when {
+                            home.selectedTab == PHONE && phone.sampling -> "туннель обновляется..."
+                            home.selectedTab == PHONE && phone.sampledAt != null -> "туннель ${fmtClock(phone.sampledAt)}"
                             home.fromCache && home.refreshing && home.cachedAt != null ->
                                 "кэш от ${fmtClock(home.cachedAt)} · обновление..."
                             home.refreshing && home.servers.isNotEmpty() -> "обновление..."
@@ -135,10 +150,10 @@ fun HomeScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!home.hasEndpoint) {
+                if (!home.hasEndpoint && home.selectedTab != PHONE) {
                     item { WelcomeCard(onSettings) }
                 }
-                if (home.loading && home.servers.isEmpty()) {
+                if (home.selectedTab != PHONE && home.loading && home.servers.isEmpty()) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
                             CircularProgressIndicator(color = Indigo)
@@ -154,7 +169,7 @@ fun HomeScreen(
                         ) { Text(msg, color = TextMain, modifier = Modifier.padding(14.dp)) }
                     }
                 }
-                if (home.hasEndpoint && !home.loading && home.servers.isEmpty() && home.error == null) {
+                if (home.selectedTab != PHONE && home.hasEndpoint && !home.loading && home.servers.isEmpty() && home.error == null) {
                     item {
                         Text(
                             "Серверов пока нет. Добавьте их в Amnezia Monitor на компьютере.",
@@ -163,20 +178,32 @@ fun HomeScreen(
                         )
                     }
                 }
-                if (home.servers.isNotEmpty()) {
-                    item {
-                        val ids = listOf(ALL) + home.servers.map { it.localId ?: "dash:${it.name}" }
-                        val selected = ids.indexOf(home.selectedTab).coerceAtLeast(0)
-                        ScrollableTabRow(selectedTabIndex = selected, containerColor = Color.Transparent, edgePadding = 0.dp) {
-                            Tab(selected = home.selectedTab == ALL, onClick = { onSelectTab(ALL) }, text = { Text("Все серверы") })
-                            home.servers.forEach { server ->
-                                val id = server.localId ?: "dash:${server.name}"
-                                Tab(selected = home.selectedTab == id, onClick = { onSelectTab(id) }, text = { Text(server.name) })
-                            }
+                item {
+                    val ids = listOf(ALL, PHONE) + home.servers.map { it.localId ?: "dash:${it.name}" }
+                    val selected = ids.indexOf(home.selectedTab).coerceAtLeast(0)
+                    ScrollableTabRow(selectedTabIndex = selected, containerColor = Color.Transparent, edgePadding = 0.dp) {
+                        Tab(selected = home.selectedTab == ALL, onClick = { onSelectTab(ALL) }, text = { Text("Все серверы") })
+                        Tab(selected = home.selectedTab == PHONE, onClick = { onSelectTab(PHONE) }, text = { Text("VPN на телефоне") })
+                        home.servers.forEach { server ->
+                            val id = server.localId ?: "dash:${server.name}"
+                            Tab(selected = home.selectedTab == id, onClick = { onSelectTab(id) }, text = { Text(server.name) })
                         }
                     }
                 }
-                if (home.selectedTab == ALL && home.servers.isNotEmpty()) {
+                if (home.selectedTab == PHONE) {
+                    phoneVpnSection(
+                        phone, onPhoneFilter, onPhoneWindow, onPhoneQuery, onSpeedTest, onOpenUsageSettings,
+                        onCopyApps, onShareApps,
+                    )
+                } else if (home.selectedTab == ALL && home.servers.isNotEmpty()) {
+                    item {
+                        val best = org.amnezia.monitor.data.Advice.bestServer(home.servers)
+                        if (best != null) {
+                            Card(colors = CardDefaults.cardColors(containerColor = Indigo.copy(alpha = 0.16f)), modifier = Modifier.fillMaxWidth()) {
+                                Text(best.text, color = TextMain, modifier = Modifier.padding(14.dp))
+                            }
+                        }
+                    }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -208,10 +235,13 @@ fun HomeScreen(
                         }
                     }
                 }
-                if (home.selectedTab == ALL) {
+                if (home.selectedTab != PHONE && home.selectedTab == ALL) {
                     val blocks = home.servers.mapNotNull { s -> s.blockVerdict?.let { "${s.name}: $it" } }
                     if (blocks.isNotEmpty()) {
                         item { Text("Блокировки: " + blocks.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    item {
+                        TextButton(onClick = onCopyDomains) { Text("Скопировать РФ-домены") }
                     }
                     home.ruNote?.let { note ->
                         item {
@@ -224,11 +254,22 @@ fun HomeScreen(
                         }
                     }
                 }
+                if (home.selectedTab != PHONE) {
                 val shown = if (home.selectedTab == ALL) home.servers else home.servers.filter {
                     (it.localId ?: "dash:${it.name}") == home.selectedTab
                 }
                 items(shown, key = { it.localId ?: "dash:${it.name}" }) { server ->
-                    ServerCard(server, onClick = { onOpen(server) }, onTrust = { confirm = server })
+                    val sid = server.localId ?: "dash:${server.name}"
+                    ServerCard(
+                        server,
+                        onClick = { onOpen(server) },
+                        onTrust = { confirm = server },
+                        onCheck = { onCheckBlock(server) },
+                        checkText = blockChecks[sid],
+                        checking = sid in blockBusy,
+                        risk = riskNotes[server.localId],
+                    )
+                }
                 }
             }
         }
@@ -260,9 +301,18 @@ fun ErrorBanner(text: String) {
 }
 
 private const val ALL = "__all__"
+private const val PHONE = "__phone__"
 
 @Composable
-private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -> Unit) {
+private fun ServerCard(
+    server: ServerSummary,
+    onClick: () -> Unit,
+    onTrust: () -> Unit,
+    onCheck: () -> Unit,
+    checkText: String?,
+    checking: Boolean,
+    risk: String?,
+) {
     val theme = server.theme
     val accent = theme?.let { Color(it.accent) } ?: Indigo
     Card(
@@ -307,6 +357,11 @@ private fun ServerCard(server: ServerSummary, onClick: () -> Unit, onTrust: () -
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            risk?.let { Text(it, color = Amber, style = MaterialTheme.typography.bodySmall) }
+            TextButton(onClick = onCheck, enabled = !checking && !server.host.isNullOrBlank()) {
+                Text(if (checking) "Проверяем…" else "Проверить блокировку")
+            }
+            checkText?.let { Text(it, color = TextMain, style = MaterialTheme.typography.bodySmall) }
             val blk = blockLabel(server.blockVerdict)
             if (blk != null) {
                 val color = when (server.blockVerdict) {

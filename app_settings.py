@@ -82,6 +82,7 @@ def public_view(raw: dict) -> dict:
         "interval": int(raw.get("interval", 60)),
         "block_check": {"enabled": bool(bc.get("enabled", True)),
                         "interval_hours": float(bc.get("interval_hours", 6))},
+        "ru_risk_pct": _risk_pct_view(raw.get("ru_risk_pct", 20)),
         "telegram": {"chat_id": str(tg.get("chat_id") or ""),
                      "has_token": bool(tg.get("token") or tg.get("token_enc"))},
         "cascade": _cascade_view(raw),
@@ -102,6 +103,42 @@ def _apply_cascade(raw: dict, payload: dict, names: set) -> dict:
         return raw.get("cascade") if isinstance(raw.get("cascade"), dict) else None
     cfg = cascade.parse_cascade(payload, names, strict=True)
     return cascade.to_raw(cfg)
+
+
+def _backup_body(raw: dict) -> dict:
+    """То, что уезжает в зашифрованный файл. Вызывающий код этот словарь не логирует."""
+    servers = []
+    for s in raw.get("servers") or []:
+        item = {}
+        for key in ("name", "host", "port", "user", "key_path", "notes", "block_ports", "country",
+                    "docker_cmd", "timeout", "block_sni"):
+            if s.get(key) not in (None, ""):
+                item[key] = s.get(key)
+        pw = s.get("password")
+        if s.get("password_enc"):
+            try:
+                pw = secrets_store.unprotect(str(s["password_enc"]))
+            except Exception:
+                pw = None
+        if pw:
+            item["password"] = pw
+        servers.append(item)
+    return {
+        "servers": servers,
+        "interval": raw.get("interval", 60),
+        "ru_risk_pct": raw.get("ru_risk_pct", 20),
+        "clients": raw.get("clients") or {},
+        "appearance": raw.get("appearance") or {},
+        "block_check": raw.get("block_check") or {},
+    }
+
+
+def _risk_pct_view(value) -> float:
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        return 20.0
+    return min(100.0, max(1.0, pct))
 
 
 def _country_text(value) -> str:
@@ -210,6 +247,8 @@ def apply_update(raw: dict, payload: dict) -> dict:
     if not MIN_INTERVAL <= interval <= MAX_INTERVAL:
         raise SettingsError(f"Интервал опроса: от {MIN_INTERVAL} до {MAX_INTERVAL} секунд")
     new["interval"] = interval
+    if "ru_risk_pct" in payload:
+        new["ru_risk_pct"] = _risk_pct_view(payload.get("ru_risk_pct"))
     tg_old, tg_in = raw.get("telegram") or {}, payload.get("telegram") or {}
     tg = {}
     chat = str(tg_in.get("chat_id", tg_old.get("chat_id") or "")).strip()
@@ -369,6 +408,70 @@ class SettingsContext:
     def save(self, payload: dict) -> dict:
         new = apply_update(read_raw(self.config_path), payload)
         write_raw(self.config_path, new)
+        if self.on_saved:
+            self.on_saved()
+        return self.get()
+
+    def export_backup(self, payload: dict) -> dict:
+        """Зашифрованный файл настроек. В ответе только шифртекст, не пароли."""
+        import settings_backup
+        phrase = str((payload or {}).get("passphrase") or "")
+        doc = settings_backup.seal(_backup_body(read_raw(self.config_path)), phrase)
+        text = settings_backup.dumps(doc)
+        qr = None
+        if len(text) <= 800:
+            try:
+                import segno
+                qr = segno.make(text, error="m").svg_inline(scale=3)
+            except Exception:
+                qr = None
+        return {"ok": True, "text": text, "filename": "amnezia-monitor.amzbackup", "qr": qr}
+
+    def import_backup(self, payload: dict) -> dict:
+        import settings_backup
+        phrase = str((payload or {}).get("passphrase") or "")
+        raw_doc = (payload or {}).get("backup")
+        if not isinstance(raw_doc, dict):
+            raw_doc = settings_backup.loads(str((payload or {}).get("text") or ""))
+        data = settings_backup.open_backup(raw_doc, phrase)
+        raw = read_raw(self.config_path)
+        servers = []
+        names = set()
+        for item in data.get("servers") or []:
+            if not isinstance(item, dict):
+                continue
+            v = validate_server(item)
+            if v["name"] in names:
+                raise SettingsError(f"Повтор имени сервера: {v['name']}")
+            names.add(v["name"])
+            entry = {"name": v["name"], "host": v["host"], "port": v["port"], "user": v["user"]}
+            pw = str(item.get("password") or "")
+            if pw:
+                entry.update(_secret_fields(pw, "password", "password_enc"))
+            if v["key_path"]:
+                entry["key_path"] = v["key_path"]
+            if v["notes"]:
+                entry["notes"] = v["notes"]
+            if v["block_ports"]:
+                entry["block_ports"] = v["block_ports"]
+            if v["country"]:
+                entry["country"] = v["country"]
+            servers.append(entry)
+        raw["servers"] = servers
+        try:
+            interval = int(data.get("interval", raw.get("interval", 60)))
+        except (TypeError, ValueError):
+            interval = int(raw.get("interval", 60))
+        raw["interval"] = interval
+        if "ru_risk_pct" in data:
+            raw["ru_risk_pct"] = _risk_pct_view(data.get("ru_risk_pct"))
+        if isinstance(data.get("clients"), dict):
+            raw["clients"] = {str(k): str(v) for k, v in data["clients"].items()}
+        if isinstance(data.get("appearance"), dict):
+            raw["appearance"] = data["appearance"]
+        if isinstance(data.get("block_check"), dict):
+            raw["block_check"] = data["block_check"]
+        write_raw(self.config_path, raw)
         if self.on_saved:
             self.on_saved()
         return self.get()

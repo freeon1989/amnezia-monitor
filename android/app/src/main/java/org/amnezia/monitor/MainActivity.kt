@@ -1,12 +1,16 @@
 package org.amnezia.monitor
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -109,15 +113,38 @@ private fun MonitorApp(vm: MonitorViewModel) {
         popExitTransition = { if (anim) fadeOut(tween(450)) else ExitTransition.None },
     ) {
         composable("home") {
+            val clipboard = LocalClipboardManager.current
             HomeScreen(
                 home = vm.home,
-                onRefresh = vm::pull,
+                onRefresh = {
+                    if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone() else vm.pull()
+                },
                 onOpen = open,
                 onSettings = { nav.navigate("settings") },
                 onTrustHostKey = vm::trustHostKey,
                 hostKeyMessage = vm.hostKeyMessage,
                 onDismissHostKeyMessage = vm::clearHostKeyMessage,
                 onSelectTab = vm::selectTab,
+                phone = vm.phone,
+                onPhoneFilter = vm::setPhoneFilter,
+                onPhoneWindow = vm::setPhoneWindow,
+                onPhoneQuery = vm::setPhoneQuery,
+                onSpeedTest = vm::startSpeedTest,
+                onOpenUsageSettings = { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                onCopyApps = { clipboard.setText(AnnotatedString(vm.ruAppsText())) },
+                onShareApps = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, vm.ruAppsJson())
+                    ctx.startActivity(Intent.createChooser(send, "Экспорт для AmneziaVPN"))
+                },
+                onCheckBlock = vm::checkBlock,
+                onCopyDomains = {
+                    val text = vm.ruDomainsText()
+                    if (text.isNotBlank()) clipboard.setText(AnnotatedString(text))
+                },
+                blockChecks = vm.blockChecks,
+                blockBusy = vm.blockBusy,
+                riskNotes = vm.riskNotes,
             )
         }
         composable("settings") {
@@ -142,6 +169,18 @@ private fun MonitorApp(vm: MonitorViewModel) {
                 servers = vm.home.servers,
                 isCurrent = { it.localId == id },
                 onSwitch = switchTo,
+                onCheckBlock = {
+                    vm.home.servers.firstOrNull { it.localId == id }?.let(vm::checkBlock)
+                },
+                onCopyDomains = {
+                    val text = vm.ruDomainsText()
+                    if (text.isNotBlank()) {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("domains", text))
+                    }
+                },
+                checkText = vm.blockChecks[id],
+                checking = id in vm.blockBusy,
             )
         }
         composable(
@@ -163,6 +202,18 @@ private fun MonitorApp(vm: MonitorViewModel) {
                 servers = vm.home.servers,
                 isCurrent = { it.localId == null && it.name == name },
                 onSwitch = switchTo,
+                onCheckBlock = {
+                    vm.home.servers.firstOrNull { it.localId == null && it.name == name }?.let(vm::checkBlock)
+                },
+                onCopyDomains = {
+                    val text = vm.ruDomainsText()
+                    if (text.isNotBlank()) {
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("domains", text))
+                    }
+                },
+                checkText = vm.blockChecks["dash:$name"],
+                checking = "dash:$name" in vm.blockBusy,
             )
         }
     }

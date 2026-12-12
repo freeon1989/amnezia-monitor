@@ -90,3 +90,20 @@ class PollWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         mgr.notify(name.hashCode(), note)
     }
 }
+
+fun notifyText(context: Context, text: String) {
+    val mgr = context.applicationContext.getSystemService(NotificationManager::class.java) ?: return
+    if (Build.VERSION.SDK_INT >= 26 && mgr.getNotificationChannel(BackgroundPoll.CHANNEL) == null) {
+        mgr.createNotificationChannel(
+            NotificationChannel(BackgroundPoll.CHANNEL, "Состояние серверов", NotificationManager.IMPORTANCE_DEFAULT),
+        )
+    }
+    val note = NotificationCompat.Builder(context.applicationContext, BackgroundPoll.CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_notify_sync)
+        .setContentTitle("Amnezia Monitor")
+        .setContentText(text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        .setAutoCancel(true)
+        .build()
+    mgr.notify(text.hashCode(), note)
+}

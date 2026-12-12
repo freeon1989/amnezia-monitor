@@ -189,6 +189,12 @@ fun SettingsScreen(vm: MonitorViewModel, onBack: () -> Unit) {
                         androidx.compose.material3.Switch(checked = settings.ruWatch, onCheckedChange = vm::setRuWatch)
                     }
                     Text("Выключено, пока не включите. Конфиг VPN не меняется.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("Порог предупреждения о РФ-трафике", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 20, 40).forEach { pct ->
+                            FilterChip(selected = settings.ruRiskPct == pct, onClick = { vm.setRuRisk(pct) }, label = { Text("$pct%") })
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Фоновый опрос", color = TextMain, modifier = Modifier.weight(1f))
                         androidx.compose.material3.Switch(checked = settings.backgroundPoll, onCheckedChange = vm::setBackgroundPoll)
@@ -217,6 +223,7 @@ fun SettingsScreen(vm: MonitorViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+            BackupCard(vm)
             Text("Интервал обновления, пока приложение открыто", color = Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 intervals.forEach { sec ->
@@ -527,6 +534,84 @@ private fun UpdateCard(vm: MonitorViewModel) {
                     Text(if (u.skipped) "Показывать эту версию снова" else "Пропустить эту версию")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BackupCard(vm: MonitorViewModel) {
+    var phrase by remember { mutableStateOf("") }
+    var blob by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val raw = try {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } catch (_: Exception) {
+            null
+        }
+        if (raw.isNullOrBlank()) {
+            msg = "файл не прочитался"
+            return@rememberLauncherForActivityResult
+        }
+        try {
+            vm.importSettings(raw, phrase)
+            phrase = ""
+            msg = "Настройки импортированы."
+        } catch (e: Exception) {
+            msg = e.message ?: "не удалось импортировать"
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Card), border = GlassBorder, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Импорт / Экспорт настроек", color = TextMain, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Файл зашифрован парольной фразой. Фраза не сохраняется. Внутри — серверы и пароли SSH, они остаются только на устройстве.",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(
+                value = phrase,
+                onValueChange = { phrase = it },
+                label = { Text("Парольная фраза") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = blob,
+                onValueChange = { blob = it },
+                label = { Text("Зашифрованный текст") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    try {
+                        val out = vm.exportSettings(phrase)
+                        blob = out
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(out))
+                        phrase = ""
+                        msg = "Текст скопирован. Сохраните его в файл .amzbackup или вставьте на другом устройстве."
+                    } catch (e: Exception) {
+                        msg = e.message ?: "не удалось зашифровать"
+                    }
+                }) { Text("Экспорт") }
+                OutlinedButton(onClick = { pick.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                    Text("Импорт файла")
+                }
+            }
+            OutlinedButton(onClick = {
+                try {
+                    vm.importSettings(blob, phrase)
+                    phrase = ""
+                    msg = "Настройки импортированы."
+                } catch (e: Exception) {
+                    msg = e.message ?: "не удалось импортировать"
+                }
+            }) { Text("Импорт из текста") }
+            msg?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
