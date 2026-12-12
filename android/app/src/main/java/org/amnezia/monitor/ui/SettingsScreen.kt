@@ -56,7 +56,7 @@ import androidx.compose.material3.SwitchDefaults
 import org.amnezia.monitor.data.cleanToken
 import org.amnezia.monitor.data.normalizeBaseUrl
 
-private val intervals = listOf(15, 30, 60, 120)
+private val intervals = listOf(45, 60, 120, 180)
 
 @Composable
 private fun ImportFromAmneziaCard(

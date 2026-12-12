@@ -34,7 +34,7 @@ data class ImportedServer(
 data class AppSettings(
     val endpoints: List<Endpoint> = emptyList(),
     val activeId: String? = null,
-    val intervalSec: Int = 30,
+    val intervalSec: Int = 60,
     val imported: List<ImportedServer> = emptyList(),
     /** Анимации оформления (фон, лепестки, «дыхание» героини). */
     val animations: Boolean = true,
@@ -93,6 +93,8 @@ data class ServerSummary(
     /** plain / headers / awg / unknown — оценка интерфейса, не отдельного клиента. */
     val exposure: String? = null,
     val exposureNote: String? = null,
+    /** Прошлый удачный снимок оставлен: свежий опрос не ответил. */
+    val staleNote: String? = null,
 )
 
 @Serializable

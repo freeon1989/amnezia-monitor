@@ -32,8 +32,12 @@ data class LocalPoll(
  * Конфигурация сервера не меняется.
  */
 object SshProbe {
-    private const val TIMEOUT_MS = 8_000
+    private const val CONNECT_MS = PollMerge.CONNECT_MS
+    private const val COMMAND_MS = PollMerge.COMMAND_MS
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, Session>()
+    private val sessionLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    class CommandTimeout(message: String) : Exception(message)
 
     fun closeSession(id: String) {
         sessions.remove(id)?.let { runCatching { it.disconnect() } }
@@ -54,28 +58,49 @@ object SshProbe {
         ruWatch: Boolean = false,
         ruNets: List<Pair<Long, Long>> = emptyList(),
     ): LocalPoll {
-        val tcp = tcpLatency(server.host, server.port, 4_000)
+        val lock = sessionLocks.computeIfAbsent(server.id) { Any() }
+        return synchronized(lock) {
+            pollLocked(server, prev, knownKeys, nowMs, ruWatch, ruNets)
+        }
+    }
+
+    private fun pollLocked(
+        server: ImportedServer,
+        prev: ProbePrev?,
+        knownKeys: MutableMap<String, String>,
+        nowMs: Long,
+        ruWatch: Boolean,
+        ruNets: List<Pair<Long, Long>>,
+    ): LocalPoll {
+        val tcp = tcpLatency(server.host, server.port, PollMerge.TCP_MS)
         if (!server.hasSshAuth) {
             return bare(server, tcp, nowMs, prev, if (tcp == null) "SSH-порт недоступен" else
                 "Адрес импортирован без пароля SSH. Для CPU, памяти и пиров нужна полная резервная копия Amnezia или ссылка vpn:// с доступом к серверу.")
         }
-        if (tcp == null) return bare(server, null, nowMs, prev, "SSH-порт недоступен")
         val repo = BookHostKeys(knownKeys, server.port)
-        val cached = sessions[server.id]
-        val reused = cached != null && cached.isConnected
-        return try {
-            val session = if (reused) cached!! else connect(server, repo).also { sessions[server.id] = it }
-            try {
-                readServer(server, session, tcp, prev, nowMs, ruWatch, ruNets)
-            } catch (e: Exception) {
-                if (!reused || repo.mismatch != null) throw e
-                closeSession(server.id)
-                val fresh = connect(server, repo)
-                sessions[server.id] = fresh
-                readServer(server, fresh, tcp, prev, nowMs, ruWatch, ruNets)
+        var reused = sessions[server.id]?.isConnected == true
+        var attempt = 0
+        val result = try {
+            var done: LocalPoll? = null
+            while (done == null) {
+                try {
+                    val cached = sessions[server.id]
+                    val session = if (reused && cached != null && cached.isConnected) {
+                        cached
+                    } else {
+                        connect(server, repo).also { sessions[server.id] = it }
+                    }
+                    val measured = tcp ?: tcpLatency(server.host, server.port, 4_000)
+                    done = readServer(server, session, measured, prev, nowMs, ruWatch, ruNets)
+                } catch (e: Exception) {
+                    closeSession(server.id)
+                    if (!PollMerge.retryReused(reused, attempt) || repo.mismatch != null) throw e
+                    reused = false
+                    attempt++
+                }
             }
+            done
         } catch (e: Exception) {
-            closeSession(server.id)
             val mm = repo.mismatch
             if (mm != null) {
                 val text = "Ключ SSH сервера изменился — опрос остановлен до входа, пароль не отправлялся. " +
@@ -90,6 +115,7 @@ object SshProbe {
             knownKeys.clear()
             knownKeys.putAll(repo.keys)
         }
+        return result
     }
 
     fun tcpLatency(host: String, port: Int, timeoutMs: Int): Double? {
@@ -143,9 +169,9 @@ object SshProbe {
         val session = jsch.getSession("hostkey-probe", host, port)
         session.setConfig("StrictHostKeyChecking", "yes")
         if (algo != null) session.setConfig("server_host_key", algo)
-        session.timeout = TIMEOUT_MS
+        session.timeout = CONNECT_MS
         try {
-            session.connect(TIMEOUT_MS)
+            session.connect(CONNECT_MS)
         } catch (_: Exception) {
             // ожидаемо: GrabHostKey отклоняет ключ, вход не начинается
         } finally {
@@ -185,15 +211,15 @@ object SshProbe {
             session.setConfig("server_host_key", HostKeyBook.preferredAlgorithms(repo.keys, host, defaults).joinToString(","))
         }
         session.setConfig("PreferredAuthentications", if (server.privateKey.isNotBlank()) "publickey,password" else "password")
-        session.timeout = TIMEOUT_MS
-        session.connect(TIMEOUT_MS)
+        session.timeout = COMMAND_MS
+        session.connect(CONNECT_MS)
         return session
     }
 
     private fun readServer(
         server: ImportedServer,
         session: Session,
-        tcp: Double,
+        tcp: Double?,
         prev: ProbePrev?,
         nowMs: Long,
         ruWatch: Boolean,
@@ -202,6 +228,14 @@ object SshProbe {
         fun exec(cmd: String): String {
             if (!ProcParse.allowed(cmd)) throw SecurityException("команда вне белого списка")
             return execLimited(session, cmd).second
+        }
+        fun execSoft(cmd: String): String {
+            if (!session.isConnected) return ""
+            return try {
+                exec(cmd)
+            } catch (_: Exception) {
+                ""
+            }
         }
         val parts = ProcParse.splitSnap(exec(ProcParse.hostSnapCommand("docker")))
         val uptime = ProcParse.uptimeSeconds(parts["uptime"].orEmpty())
@@ -218,7 +252,11 @@ object SshProbe {
         var containers = ProcParse.dockerPs(parts["docker"].orEmpty())
         var dockerError: String? = null
         if (containers.isEmpty()) {
-            val alt = execCode(session, dockerPs("sudo -n docker"))
+            val alt = try {
+                execCode(session, dockerPs("sudo -n docker"))
+            } catch (_: Exception) {
+                1 to ""
+            }
             val parsed = ProcParse.dockerPs(alt.second)
             if (alt.first == 0 && parsed.isNotEmpty()) {
                 docker = "sudo -n docker"
@@ -233,11 +271,13 @@ object SshProbe {
         for (c in containers) {
             if (!c.up || (c.type != "awg" && c.type != "wireguard")) continue
             val cname = ProcParse.safeName(c.name) ?: continue
-            names.putAll(ProcParse.clientNames(exec(clientsCmd(docker, cname, c.type))))
-            val dump = exec(wgCmd(docker, cname))
-            exposureOf[c.name] = ProcParse.exposure(c.type, dump, exec(awgMetaCmd(docker, cname)))
-            for (p in ProcParse.wgPeers(dump, nowMs / 1000)) {
-                peers.add(c.name to p)
+            names.putAll(ProcParse.clientNames(execSoft(clientsCmd(docker, cname, c.type))))
+            val dump = execSoft(wgCmd(docker, cname))
+            if (dump.isNotBlank()) {
+                exposureOf[c.name] = ProcParse.exposure(c.type, dump, execSoft(awgMetaCmd(docker, cname)))
+                for (p in ProcParse.wgPeers(dump, nowMs / 1000)) {
+                    peers.add(c.name to p)
+                }
             }
         }
         val natDns = linkedMapOf<String, Int>()
@@ -245,13 +285,14 @@ object SshProbe {
         if (ruWatch) {
             val root = docker.startsWith("sudo")
             for (c in containers) {
+                if (!session.isConnected) break
                 if (!c.up || (c.type != "awg" && c.type != "wireguard")) continue
                 val cname = ProcParse.safeName(c.name) ?: continue
-                val pid = exec(ProcParse.inspectPidCommand(docker, cname)).lineSequence()
+                val pid = execSoft(ProcParse.inspectPidCommand(docker, cname)).lineSequence()
                     .map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
                 if (pid.isEmpty() || !pid.all { it.isDigit() }) continue
-                var table = exec(ProcParse.conntrackCommand(root, pid))
-                if (!table.contains("src=")) table = exec(ProcParse.procConntrackCommand(root, pid))
+                var table = execSoft(ProcParse.conntrackCommand(root, pid))
+                if (!table.contains("src=")) table = execSoft(ProcParse.procConntrackCommand(root, pid))
                 for ((ip, n) in RuTraffic.dnsClients(table)) natDns[ip] = (natDns[ip] ?: 0) + n
                 for (flow in RuTraffic.flows(table)) {
                     if (ruNets.isNotEmpty() && !RuTraffic.contains(ruNets, flow.dst)) continue
@@ -268,9 +309,9 @@ object SshProbe {
             )
         } else {
             val cname = ProcParse.safeName(dnsC.name)
-            val text = if (cname == null) "" else {
-                val log = exec(dnsLogCmd(docker, cname))
-                if (log.isNotBlank()) log else exec(dnsDockerLogs(docker, cname))
+            val text = if (cname == null || !session.isConnected) "" else {
+                val log = execSoft(dnsLogCmd(docker, cname))
+                if (log.isNotBlank()) log else execSoft(dnsDockerLogs(docker, cname))
             }
             ProcParse.dnsTop(text, peers.map { it.second }, names, natDns)
         }
@@ -413,10 +454,11 @@ object SshProbe {
         val err = ByteArrayOutputStream()
         channel.setErrStream(err)
         val input = channel.inputStream
-        channel.connect(TIMEOUT_MS)
+        channel.connect(COMMAND_MS)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
         val start = System.currentTimeMillis()
+        var timedOut = false
         while (true) {
             while (input.available() > 0) {
                 val n = input.read(buf)
@@ -424,7 +466,11 @@ object SshProbe {
                 out.write(buf, 0, n)
                 if (out.size() > MAX_OUT) break
             }
-            if (channel.isClosed || out.size() > MAX_OUT || System.currentTimeMillis() - start > TIMEOUT_MS) break
+            if (channel.isClosed || out.size() > MAX_OUT) break
+            if (System.currentTimeMillis() - start > COMMAND_MS) {
+                timedOut = true
+                break
+            }
             Thread.sleep(30)
         }
         while (input.available() > 0 && out.size() <= MAX_OUT) {
@@ -432,8 +478,9 @@ object SshProbe {
             if (n < 0) break
             out.write(buf, 0, n)
         }
-        val rc = channel.exitStatus
+        val rc = if (timedOut) -1 else channel.exitStatus
         channel.disconnect()
+        if (timedOut) throw CommandTimeout("команда не ответила за ${COMMAND_MS / 1000} с")
         val text = (out.toString(StandardCharsets.UTF_8.name()) + err.toString(StandardCharsets.UTF_8.name()))
         val clipped = if (text.length > MAX_OUT) text.substring(0, MAX_OUT) else text
         return (if (rc < 0) 1 else rc) to clipped

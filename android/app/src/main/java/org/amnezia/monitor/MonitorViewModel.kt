@@ -41,6 +41,7 @@ import org.amnezia.monitor.data.Advice
 import org.amnezia.monitor.data.BlockCheckProbe
 import org.amnezia.monitor.data.PhoneVpn
 import org.amnezia.monitor.data.PhoneVpnProbe
+import org.amnezia.monitor.data.PollMerge
 import org.amnezia.monitor.data.SettingsBackup
 import org.amnezia.monitor.data.RuTraffic
 import org.amnezia.monitor.data.SnapshotCache
@@ -66,6 +67,7 @@ data class HomeUi(
     val ruNote: String? = null,
     val cachedAt: Long? = null,
     val fromCache: Boolean = false,
+    val quietRefresh: Boolean = false,
     val selectedTab: String = "__all__",
 )
 
@@ -139,6 +141,8 @@ class MonitorViewModel(
 
     private val gate = Mutex()
     private var loop: Job? = null
+    private var refreshJob: Job? = null
+    private var refreshAgain = false
     private var foreground = false
     private var openServer: String? = null
     private var openLocal: String? = null
@@ -179,7 +183,8 @@ class MonitorViewModel(
                 cachedAt = cached.cachedAt,
                 updatedAt = cached.cachedAt,
                 fromCache = true,
-                refreshing = true,
+                quietRefresh = true,
+                refreshing = false,
                 loading = false,
                 hasEndpoint = cached.servers.isNotEmpty() || cfg.active != null || cfg.imported.isNotEmpty(),
                 endpointLabel = cfg.active?.let { it.label.ifBlank { it.baseUrl } }
@@ -225,6 +230,7 @@ class MonitorViewModel(
             speedJob?.cancel()
             viewModelScope.launch(Dispatchers.IO) { history.save(force = true) }
             dropSessions = viewModelScope.launch {
+                refreshJob?.join()
                 delay(20_000)
                 if (!foreground) SshProbe.closeSessions()
             }
@@ -404,7 +410,6 @@ class MonitorViewModel(
         if (id == null) return
         val snap = localDetail(id)
         if (snap != null) detail = DetailUi(detail = snap, hours = hours)
-        viewModelScope.launch { refresh(manual = snap == null) }
     }
 
     /** Уход с экрана сервера. При переключении A → B экран A закрывается позже — не сбрасываем B. */
@@ -610,7 +615,23 @@ class MonitorViewModel(
     }
 
     fun pull() {
-        viewModelScope.launch { refresh(manual = true) }
+        requestRefresh(manual = true)
+    }
+
+    /** Второй запуск не отменяет текущий опрос: ручной дождётся очереди, автопропуск если уже идёт или данные свежие. */
+    private fun requestRefresh(manual: Boolean) {
+        if (refreshJob?.isActive == true) {
+            if (manual) refreshAgain = true
+            return
+        }
+        if (PollMerge.skipAuto(home.updatedAt, System.currentTimeMillis(), manual) && !home.fromCache) return
+        refreshJob = viewModelScope.launch {
+            refresh(manual)
+            while (refreshAgain) {
+                refreshAgain = false
+                refresh(manual = true)
+            }
+        }
     }
 
     /**
@@ -692,7 +713,7 @@ class MonitorViewModel(
         val sec = store.state.value.intervalSec.coerceIn(15, 300)
         loop = viewModelScope.launch {
             while (isActive) {
-                refresh(manual = false)
+                requestRefresh(manual = false)
                 delay(sec * 1000L)
             }
         }
@@ -711,6 +732,7 @@ class MonitorViewModel(
                 hasEndpoint = true,
                 endpointLabel = ep?.label?.ifBlank { ep.baseUrl } ?: "AmneziaVPN",
                 refreshing = manual && home.servers.isNotEmpty(),
+                quietRefresh = !manual && home.servers.isNotEmpty(),
                 loading = home.servers.isEmpty(),
             )
             val name = openServer
@@ -731,7 +753,9 @@ class MonitorViewModel(
             } else {
                 emptySet()
             }
-            val localRows = mutableListOf<ServerSummary>()
+            var localOrder = emptyList<String>()
+            var localUpdates = emptyMap<String, ServerSummary>()
+            val baseline = home.servers
             if (imported.isNotEmpty()) {
                 val keys = store.readHostKeys().toMutableMap()
                 val targets = imported.filter { it.host.lowercase() !in covered }
@@ -741,11 +765,24 @@ class MonitorViewModel(
                         if (f.isFile) RuTraffic.parseRipe(runCatching { f.readText() }.getOrDefault("")) else emptyList()
                     }
                 }
-                val results = arrayOfNulls<ServerSummary>(targets.size)
+                val results = linkedMapOf<String, ServerSummary>()
                 val gateIo = Semaphore(4)
+                localOrder = targets.map { it.id }
+                fun publish(partial: Map<String, ServerSummary>) {
+                    home = home.copy(
+                        servers = withThemes(
+                            PollMerge.merge(baseline, dash, dashError != null, targets.map { it.id }, partial),
+                            cur,
+                        ),
+                        loading = false,
+                        refreshing = manual,
+                        quietRefresh = !manual,
+                        fromCache = false,
+                    )
+                }
                 withContext(Dispatchers.IO) {
                     coroutineScope {
-                        targets.forEachIndexed { index, srv ->
+                        targets.forEach { srv ->
                             launch {
                                 gateIo.withPermit {
                                     val prevTs = probePrev[srv.id]?.tsMs
@@ -759,25 +796,26 @@ class MonitorViewModel(
                                     val polled = raw.copy(
                                         detail = raw.detail.copy(current = raw.detail.current.copy(pingMs = ping)),
                                     )
+                                    val shown = PollMerge.applyUpdate(
+                                        baseline.firstOrNull { it.localId == srv.id },
+                                        polled.summary,
+                                    )
                                     synchronized(keys) {
                                         for ((k, v) in localKeys) keys[k] = v
-                                        probePrev[srv.id] = polled.prev
-                                        localSnaps[srv.id] = polled.detail
+                                        if (polled.summary.status == "up") {
+                                            probePrev[srv.id] = polled.prev
+                                            localSnaps[srv.id] = polled.detail
+                                        }
                                     }
-                                    history.record(srv.id, historySample(polled, prevTs))
-                                    noteLocalRisk(srv, polled.detail)
-                                    val ordered = synchronized(results) {
-                                        results[index] = polled.summary
-                                        results.filterNotNull()
+                                    if (polled.summary.status == "up") {
+                                        history.record(srv.id, historySample(polled, prevTs))
+                                        noteLocalRisk(srv, polled.detail)
                                     }
-                                    withContext(Dispatchers.Main) {
-                                        home = home.copy(
-                                            servers = withThemes(dash + ordered, cur),
-                                            loading = false,
-                                            refreshing = true,
-                                            fromCache = false,
-                                        )
+                                    val snapshot = synchronized(results) {
+                                        results[srv.id] = shown
+                                        results.toMap()
                                     }
+                                    withContext(Dispatchers.Main) { publish(snapshot) }
                                 }
                             }
                         }
@@ -785,7 +823,7 @@ class MonitorViewModel(
                     history.save()
                 }
                 store.writeHostKeys(keys)
-                localRows.addAll(results.filterNotNull())
+                localUpdates = results
             }
             val ruNote = if (ep != null && dashError == null) {
                 try {
@@ -797,13 +835,17 @@ class MonitorViewModel(
                 null
             }
             home = home.copy(
-                servers = withThemes(dash + localRows, cur),
+                servers = withThemes(
+                    PollMerge.merge(baseline, dash, dashError != null, localOrder, localUpdates),
+                    cur,
+                ),
                 error = dashError,
                 updatedAt = System.currentTimeMillis(),
                 loading = false,
                 refreshing = false,
+                quietRefresh = false,
                 hasEndpoint = true,
-                ruNote = ruNote,
+                ruNote = ruNote ?: home.ruNote,
                 fromCache = false,
                 cachedAt = home.cachedAt,
             )
