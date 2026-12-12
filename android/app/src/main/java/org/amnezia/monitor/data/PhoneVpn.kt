@@ -83,6 +83,8 @@ object PhoneVpn {
         val sampledAt: Long? = null,
         val exit: ExitInfo? = null,
         val exitError: String? = null,
+        /** Ключ туннеля, к которому относится [exit]. Пусто — это не страна активного VPN. */
+        val exitBoundKey: String = "",
         val switches: List<String> = emptyList(),
         val latency: List<Double?> = emptyList(),
         val jitterMs: Double? = null,
@@ -165,7 +167,91 @@ object PhoneVpn {
         return String(intArrayOf(base + cc[0].code - 'A'.code, base + cc[1].code - 'A'.code), 0, 2)
     }
 
-    /** ipwho.is и запасной ipinfo.io. Чужой формат — null, без исключения. */
+    /** HTTPS GeoIP без ключа. Первый успешный ответ, остальные — запас. */
+    val EXIT_URLS = listOf(
+        "https://ipwho.is/",
+        "https://ipapi.co/json/",
+        "https://get.geojs.io/v1/ip/geo.json",
+    )
+    const val EXIT_TTL_MS = 90_000L
+
+    /** Пустая строка, если туннель выключен. Иначе интерфейс и адреса — смена любого из них сбрасывает кэш. */
+    fun vpnIdentity(active: Boolean, iface: String?, addresses: List<String>): String {
+        if (!active) return ""
+        return (iface ?: "") + "|" + addresses.joinToString(",")
+    }
+
+    /**
+     * true — пора снова спрашивать страну.
+     * Ручное обновление ([force]) не ждёт TTL. Смена туннеля тоже.
+     */
+    fun needsExitLookup(
+        vpnKey: String,
+        cacheKey: String,
+        cachedAt: Long,
+        now: Long,
+        force: Boolean,
+        ttlMs: Long = EXIT_TTL_MS,
+    ): Boolean {
+        if (force) return true
+        if (cacheKey != vpnKey || cachedAt <= 0L) return true
+        return now - cachedAt >= ttlMs
+    }
+
+    /** Страна на бейдже только если она снята с текущего туннеля, а не с прошлого выхода. */
+    fun shownVpnExit(
+        active: Boolean,
+        exit: ExitInfo?,
+        boundKey: String,
+        iface: String?,
+        addresses: List<String>,
+    ): ExitInfo? {
+        if (!active || exit == null || boundKey.isEmpty()) return null
+        return if (boundKey == vpnIdentity(true, iface, addresses)) exit else null
+    }
+
+    /**
+     * Русское название: Locale("ru"), затем словарь оформления, затем английское имя из GeoIP.
+     */
+    fun russianCountryName(code: String, englishFallback: String = ""): String {
+        val raw = code.trim()
+        if (raw.length != 2 || raw.any { it !in 'A'..'Z' && it !in 'a'..'z' }) return englishFallback.trim()
+        val upper = raw.uppercase(Locale.US)
+        val ru = Locale("ru")
+        val localized = try {
+            Locale("", upper).getDisplayCountry(ru).trim()
+        } catch (_: Exception) {
+            ""
+        }
+        val unknown = try {
+            Locale("", "ZZ").getDisplayCountry(ru).trim()
+        } catch (_: Exception) {
+            ""
+        }
+        val placeholder = localized.equals(unknown, ignoreCase = true) ||
+            localized.contains("неизвест", ignoreCase = true) ||
+            localized.contains("unknown", ignoreCase = true)
+        if (localized.any { it in '\u0400'..'\u04FF' } && !placeholder) return localized
+        val known = CountryDetect.countryName(upper.lowercase(Locale.US))
+        if (known.isNotEmpty() && !known.equals(upper, ignoreCase = true)) return known
+        val en = englishFallback.trim()
+        return if (en.isNotEmpty() && en.length != 2) en else upper
+    }
+
+    /**
+     * Подпись виджета и шапки. Пустая строка — VPN выключен, страну не показываем.
+     * Без кода страны — «VPN активен», без выдуманной страны.
+     */
+    fun widgetVpnText(active: Boolean, countryCode: String, english: String, includeFlagEmoji: Boolean = true): String {
+        if (!active) return ""
+        val cc = countryCode.trim()
+        if (cc.length != 2 || cc.any { it !in 'A'..'Z' && it !in 'a'..'z' }) return "VPN активен"
+        val name = russianCountryName(cc, english)
+        val flag = if (includeFlagEmoji) countryFlag(cc) else ""
+        return listOf("VPN:", flag, name).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
+    /** ipwho.is, ipapi.co и geojs.io. Чужой формат — null, без исключения. */
     fun parseExitJson(text: String, atMs: Long): ExitInfo? {
         val root = try {
             json.parseToJsonElement(text).jsonObject
@@ -174,16 +260,20 @@ object PhoneVpn {
         }
         val success = (root["success"] as? JsonPrimitive)?.booleanOrNull
         if (success == false) return null
+        val failed = (root["error"] as? JsonPrimitive)?.booleanOrNull
+        if (failed == true) return null
         val ip = prim(root, "ip") ?: return null
         val code = prim(root, "country_code")
             ?: prim(root, "country")?.takeIf { it.length == 2 }
             ?: return null
-        val country = prim(root, "country")?.takeIf { it.length != 2 } ?: code.uppercase(Locale.US)
+        if (code.length != 2 || code.any { it !in 'A'..'Z' && it !in 'a'..'z' }) return null
+        val country = prim(root, "country_name")
+            ?: prim(root, "country")?.takeIf { it.length != 2 }
+            ?: code.uppercase(Locale.US)
         val city = prim(root, "city")?.takeIf { it.isNotBlank() }
         val conn = root["connection"] as? JsonObject
-        val isp = conn?.let { prim(it, "isp") } ?: prim(root, "org")
-        val asnNum = (conn?.get("asn") as? JsonPrimitive)?.longOrNull
-            ?: (conn?.get("asn") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+        val isp = conn?.let { prim(it, "isp") } ?: prim(root, "org") ?: prim(root, "organization")
+        val asnNum = longOf(conn, "asn") ?: longOf(root, "asn")
         return ExitInfo(
             ip = ip,
             countryCode = code.uppercase(Locale.US),
@@ -236,8 +326,17 @@ object PhoneVpn {
         return rows
     }
 
-    private fun prim(o: JsonObject, key: String): String? =
-        (o[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+    private fun prim(o: JsonObject?, key: String): String? {
+        if (o == null) return null
+        return (o[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+    }
+
+    private fun longOf(o: JsonObject?, key: String): Long? {
+        val p = (o?.get(key) as? JsonPrimitive) ?: return null
+        p.longOrNull?.let { return it }
+        val text = p.contentOrNull?.trim().orEmpty().removePrefix("AS").removePrefix("as").trim()
+        return text.toLongOrNull()
+    }
 
     private data class Rule(val prefix: Boolean, val id: String, val category: String)
 

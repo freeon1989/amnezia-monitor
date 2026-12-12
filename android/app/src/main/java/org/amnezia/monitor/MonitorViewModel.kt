@@ -20,6 +20,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import org.amnezia.monitor.data.ApiJson
 import org.amnezia.monitor.data.AmneziaImport
@@ -41,6 +46,7 @@ import org.amnezia.monitor.data.Advice
 import org.amnezia.monitor.data.BlockCheckProbe
 import org.amnezia.monitor.data.PhoneVpn
 import org.amnezia.monitor.data.PhoneVpnProbe
+import org.amnezia.monitor.data.VpnExitStore
 import org.amnezia.monitor.data.PollMerge
 import org.amnezia.monitor.data.SettingsBackup
 import org.amnezia.monitor.data.RuTraffic
@@ -168,6 +174,13 @@ class MonitorViewModel(
     private var trafficReady = false
     private var phoneTicks = 0
     private val switchLines = ArrayDeque<String>()
+    private var vpnJob: Job? = null
+    private var netKick: Job? = null
+    private var idleExit: PhoneVpn.ExitInfo? = null
+    private var idleAt = 0L
+    private var lastWidgetLabel: String? = null
+    private var vpnCallback: ConnectivityManager.NetworkCallback? = null
+    private var defaultCallback: ConnectivityManager.NetworkCallback? = null
     private val riskSeen = mutableMapOf<String, Long>()
 
     init {
@@ -236,9 +249,11 @@ class MonitorViewModel(
             }
         }
         syncPhoneWatch()
+        syncVpnWatch()
     }
 
     override fun onCleared() {
+        unregisterNet()
         SshProbe.closeSessions()
         super.onCleared()
     }
@@ -250,7 +265,12 @@ class MonitorViewModel(
     }
 
     fun refreshPhone() {
-        viewModelScope.launch { samplePhone(full = true) }
+        viewModelScope.launch { samplePhone(full = true, forceExit = true) }
+    }
+
+    /** Обновить страну VPN, не трогая опрос серверов. */
+    fun refreshVpnCountry() {
+        viewModelScope.launch { sampleVpnCountry(force = true) }
     }
 
     fun setPhoneFilter(filter: PhoneVpn.AppFilter) {
@@ -306,7 +326,7 @@ class MonitorViewModel(
         phone = phone.copy(apps = PhoneVpn.mergeApps(installedCache, traffic, phone.filter, phone.query))
     }
 
-    private suspend fun samplePhone(full: Boolean, reloadUsage: Boolean = false) {
+    private suspend fun samplePhone(full: Boolean, reloadUsage: Boolean = false, forceExit: Boolean = false) {
         phoneGate.withLock {
             val ctx = getApplication<Application>()
             val now = System.currentTimeMillis()
@@ -319,25 +339,8 @@ class MonitorViewModel(
             sessionRx = step.sessionRx
             sessionTx = step.sessionTx
             latencyBuf = PhoneVpn.pushLatency(latencyBuf, rtt)
-            var exit = phone.exit
-            var exitError = phone.exitError
             phoneTicks++
-            if (full || phoneTicks % 8 == 0) {
-                val looked = PhoneVpnProbe.lookupExit(now)
-                if (looked == null) {
-                    exitError = "не удалось узнать внешний адрес"
-                } else {
-                    exit = looked
-                    exitError = null
-                    val prev = uiPrefs.getString("exit_country", null)
-                    val sw = PhoneVpn.exitSwitch(prev, looked.country, now)
-                    if (sw != null) {
-                        switchLines.addFirst(PhoneVpn.exitSwitchLine(sw.from, sw.to, fmtClock(now).take(5)))
-                        while (switchLines.size > 8) switchLines.removeLast()
-                    }
-                    uiPrefs.edit().putString("exit_country", looked.country).apply()
-                }
-            }
+            val paint = resolveExit(tunnel, now, force = forceExit, allowIdle = true)
             val granted = PhoneVpnProbe.usageGranted(ctx)
             if (full || installedCache.isEmpty()) {
                 installedCache = try {
@@ -368,8 +371,9 @@ class MonitorViewModel(
                     tunnel = tunnel,
                     sampling = false,
                     sampledAt = now,
-                    exit = exit,
-                    exitError = exitError,
+                    exit = paint.exit,
+                    exitError = paint.error,
+                    exitBoundKey = paint.boundKey,
                     switches = lines,
                     latency = latency,
                     jitterMs = jitter,
@@ -381,6 +385,7 @@ class MonitorViewModel(
                     usageError = usageError,
                     apps = PhoneVpn.mergeApps(installedCache, traffic, phone.filter, phone.query),
                 )
+                pushWidget()
             }
         }
     }
@@ -991,6 +996,222 @@ class MonitorViewModel(
     fun setAutoUpdateCheck(on: Boolean) {
         updPrefs.edit().putBoolean("auto", on).apply()
         update = update.copy(autoCheck = on)
+    }
+
+    private data class ExitPaint(val exit: PhoneVpn.ExitInfo?, val error: String?, val boundKey: String)
+
+    /**
+     * Страна выхода. Кэш 90 с, сброс при смене туннеля и по кнопке обновления.
+     * Запрос уходит в IO. Если VPN выключен, в кэш виджета страна не пишется.
+     */
+    private suspend fun resolveExit(
+        tunnel: PhoneVpn.TunnelSnap,
+        now: Long,
+        force: Boolean,
+        allowIdle: Boolean,
+    ): ExitPaint {
+        val ctx = getApplication<Application>()
+        val active = tunnel.active
+        val key = PhoneVpn.vpnIdentity(active, tunnel.iface, tunnel.addresses)
+        val saved = VpnExitStore.read(ctx)
+        if (!active) {
+            if (saved.countryCode.isNotEmpty() || saved.vpnKey.isNotEmpty()) VpnExitStore.clear(ctx)
+            if (phone.exitBoundKey.isNotEmpty()) {
+                idleExit = null
+                idleAt = 0L
+            }
+            if (!allowIdle) return ExitPaint(null, null, "")
+            if (!force && idleExit != null && now - idleAt < PhoneVpn.EXIT_TTL_MS) {
+                return ExitPaint(idleExit, null, "")
+            }
+            val looked = lookupExit()
+            if (looked == null) {
+                return if (idleExit != null) ExitPaint(idleExit, null, "")
+                else ExitPaint(null, "не удалось узнать внешний адрес", "")
+            }
+            noteExitSwitch(looked, now)
+            idleExit = looked
+            idleAt = now
+            return ExitPaint(looked, null, "")
+        }
+        val fresh = saved.countryCode.isNotEmpty() &&
+            !PhoneVpn.needsExitLookup(key, saved.vpnKey, saved.atMs, now, force)
+        if (fresh) {
+            VpnExitStore.toExit(saved)?.let { return ExitPaint(it, null, key) }
+        }
+        if (phone.exitBoundKey.isNotEmpty() && saved.vpnKey != key) {
+            withContext(Dispatchers.Main) { phone = phone.copy(exitBoundKey = "") }
+        }
+        val looked = lookupExit()
+        if (looked == null) {
+            val keep = VpnExitStore.toExit(saved)?.takeIf { saved.vpnKey == key }
+            if (keep != null) return ExitPaint(keep, null, key)
+            return ExitPaint(null, "не удалось узнать внешний адрес", "")
+        }
+        noteExitSwitch(looked, now)
+        VpnExitStore.write(
+            ctx,
+            VpnExitStore.Saved(
+                vpnKey = key,
+                countryCode = looked.countryCode,
+                country = looked.country,
+                city = looked.city.orEmpty(),
+                ip = looked.ip,
+                atMs = now,
+            ),
+        )
+        return ExitPaint(looked, null, key)
+    }
+
+    private suspend fun lookupExit(): PhoneVpn.ExitInfo? = withContext(Dispatchers.IO) {
+        try {
+            PhoneVpnProbe.lookupExit(System.currentTimeMillis())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun noteExitSwitch(looked: PhoneVpn.ExitInfo, now: Long) {
+        val prev = uiPrefs.getString("exit_cc", null)
+        val sw = PhoneVpn.exitSwitch(prev, looked.countryCode, now)
+        if (sw != null) {
+            switchLines.addFirst(
+                PhoneVpn.exitSwitchLine(
+                    PhoneVpn.russianCountryName(sw.from),
+                    PhoneVpn.russianCountryName(sw.to),
+                    fmtClock(now).take(5),
+                ),
+            )
+            while (switchLines.size > 8) switchLines.removeLast()
+        }
+        uiPrefs.edit().putString("exit_cc", looked.countryCode).apply()
+    }
+
+    /** Лёгкая проверка туннеля, когда вкладка «VPN на телефоне» закрыта. Опрос серверов не трогает. */
+    private fun syncVpnWatch() {
+        registerNet()
+        if (!foreground) {
+            vpnJob?.cancel()
+            vpnJob = null
+            return
+        }
+        if (vpnJob?.isActive == true) return
+        vpnJob = viewModelScope.launch {
+            while (isActive) {
+                if (phoneJob?.isActive != true) sampleVpnCountry(force = false)
+                delay(10_000)
+            }
+        }
+    }
+
+    private suspend fun sampleVpnCountry(force: Boolean) {
+        phoneGate.withLock {
+            if (phoneJob?.isActive == true && !force) return@withLock
+            val ctx = getApplication<Application>()
+            val tunnel0 = withContext(Dispatchers.IO) {
+                try {
+                    PhoneVpnProbe.tunnel(ctx)
+                } catch (_: Exception) {
+                    PhoneVpn.TunnelSnap()
+                }
+            }
+            val now = System.currentTimeMillis()
+            val onPhone = phoneJob?.isActive == true
+            val tunnel = if (onPhone) {
+                tunnel0.copy(reachable = if (tunnel0.active) phone.tunnel.reachable else null)
+            } else {
+                tunnel0
+            }
+            val paint = resolveExit(tunnel, now, force, allowIdle = onPhone)
+            withContext(Dispatchers.Main) {
+                phone = if (onPhone) {
+                    phone.copy(
+                        tunnel = phone.tunnel.copy(
+                            active = tunnel.active,
+                            iface = tunnel.iface,
+                            addresses = tunnel.addresses,
+                            dns = tunnel.dns,
+                            reachable = tunnel.reachable,
+                        ),
+                        exit = paint.exit,
+                        exitError = paint.error,
+                        exitBoundKey = paint.boundKey,
+                        switches = switchLines.toList(),
+                    )
+                } else {
+                    phone.copy(
+                        tunnel = tunnel,
+                        exit = paint.exit,
+                        exitError = paint.error,
+                        exitBoundKey = paint.boundKey,
+                        switches = switchLines.toList(),
+                    )
+                }
+                pushWidget()
+            }
+        }
+    }
+
+    private fun pushWidget() {
+        val tunnel = phone.tunnel
+        val exit = PhoneVpn.shownVpnExit(tunnel.active, phone.exit, phone.exitBoundKey, tunnel.iface, tunnel.addresses)
+        val label = when {
+            !tunnel.active -> ""
+            exit == null -> "VPN активен"
+            else -> PhoneVpn.widgetVpnText(true, exit.countryCode, exit.country, includeFlagEmoji = true)
+        }
+        if (label == lastWidgetLabel) return
+        lastWidgetLabel = label
+        StatusWidget.updateWidgets(getApplication())
+    }
+
+    private fun onVpnPathChanged() {
+        netKick?.cancel()
+        netKick = viewModelScope.launch {
+            delay(400)
+            if (phoneJob?.isActive == true) return@launch
+            sampleVpnCountry(force = false)
+        }
+    }
+
+    private fun registerNet() {
+        if (vpnCallback != null || defaultCallback != null) return
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java) ?: return
+        val vpnCb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = onVpnPathChanged()
+            override fun onLost(network: Network) = onVpnPathChanged()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = onVpnPathChanged()
+        }
+        val defCb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = onVpnPathChanged()
+            override fun onLost(network: Network) = onVpnPathChanged()
+        }
+        try {
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(req, vpnCb)
+            vpnCallback = vpnCb
+        } catch (_: Exception) {
+        }
+        try {
+            cm.registerDefaultNetworkCallback(defCb)
+            defaultCallback = defCb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNet() {
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            vpnCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+            defaultCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        }
+        vpnCallback = null
+        defaultCallback = null
+        netKick?.cancel()
+        vpnJob?.cancel()
     }
 
     companion object {

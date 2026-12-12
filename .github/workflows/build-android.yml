@@ -78,13 +78,41 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest
+          # 429 от Maven Central не является ошибкой тестов: ждём и повторяем только сбой загрузки.
+          run_gradle() {
+            local attempt=1
+            local max=4
+            local log code
+            while true; do
+              log="$(mktemp)"
+              set +e
+              ./gradlew --no-daemon "$@" 2>&1 | tee "$log"
+              code=${PIPESTATUS[0]}
+              set -e
+              if [ "$code" -eq 0 ]; then
+                rm -f "$log"
+                return 0
+              fi
+              if ! grep -E -q "Could not resolve all files|Received status code 429|Could not GET|Could not download" "$log"; then
+                rm -f "$log"
+                return "$code"
+              fi
+              rm -f "$log"
+              if [ "$attempt" -ge "$max" ]; then
+                return "$code"
+              fi
+              echo "Не удалось скачать зависимость, повтор ${attempt}/$((max - 1))..."
+              sleep $((attempt * 20))
+              attempt=$((attempt + 1))
+            done
+          }
+          run_gradle testDebugUnitTest
           mkdir -p "$GITHUB_WORKSPACE/dist"
           if [ "${{ steps.keystore.outputs.present }}" = "true" ]; then
-            ./gradlew --no-daemon assembleRelease
+            run_gradle assembleRelease
             cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/AmneziaMonitor-android.apk"
           else
-            ./gradlew --no-daemon assembleDebug
+            run_gradle assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/AmneziaMonitor-android.apk"
           fi
           # Стабильные имена файлов: приложение ищет именно их при обновлении с GitHub
