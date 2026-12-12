@@ -496,6 +496,7 @@ class HTTPServerTest(unittest.TestCase):
             base = f"http://127.0.0.1:{port}"
             page = urllib.request.urlopen(base + "/").read().decode()
             self.assertIn("Amnezia Monitor", page)
+            self.assertIn('id="localVpn"', page)
             self.assertIn("Российский трафик по клиентам", page)
             self.assertIn('"demo": true', page)
             srv = json.loads(urllib.request.urlopen(base + "/api/servers").read())
@@ -505,6 +506,25 @@ class HTTPServerTest(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as cm:
                 urllib.request.urlopen(base + "/api/server?name=nope")
             self.assertEqual(cm.exception.code, 404)
+            calls = []
+
+            def fake(refresh=False):
+                calls.append(bool(refresh))
+                return {"active": True, "iface": "tun0", "country": {
+                    "country": "Нидерланды", "country_code": "NL", "flag": "🇳🇱",
+                    "city": "Amsterdam", "ip": "203.0.113.10",
+                }, "error": None, "pending": False}
+
+            old = dashboard.local_vpn_status
+            dashboard.local_vpn_status = fake
+            try:
+                body = json.loads(urllib.request.urlopen(base + "/api/local-vpn?refresh=1").read())
+            finally:
+                dashboard.local_vpn_status = old
+            self.assertEqual(calls, [True])
+            self.assertTrue(body["active"])
+            self.assertEqual(body["country"]["country"], "Нидерланды")
+            self.assertNotIn("SECRET", json.dumps(body))
         finally:
             httpd.shutdown()
             httpd.server_close()

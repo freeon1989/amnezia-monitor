@@ -23,8 +23,9 @@ object PhoneVpnProbe {
     private val exitClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
     private val speedClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -55,9 +56,14 @@ object PhoneVpnProbe {
     }
 
     fun lookupExit(atMs: Long): PhoneVpn.ExitInfo? {
-        for (url in listOf("https://ipwho.is/", "https://ipinfo.io/json")) {
+        for (url in PhoneVpn.EXIT_URLS) {
+            if (!url.startsWith("https://")) continue
             val text = try {
-                val req = Request.Builder().url(url).header("Accept", "application/json").build()
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "AmneziaMonitor")
+                    .build()
                 exitClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) null else resp.body?.string()
                 }

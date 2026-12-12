@@ -117,7 +117,11 @@ private fun MonitorApp(vm: MonitorViewModel) {
             HomeScreen(
                 home = vm.home,
                 onRefresh = {
-                    if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone() else vm.pull()
+                    if (vm.home.selectedTab == MonitorViewModel.PHONE_TAB) vm.refreshPhone()
+                    else {
+                        vm.refreshVpnCountry()
+                        vm.pull()
+                    }
                 },
                 onOpen = open,
                 onSettings = { nav.navigate("settings") },

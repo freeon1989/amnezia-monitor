@@ -33,6 +33,21 @@ MAX_BODY = 64 * 1024
 LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "[::1]")
 
 
+def local_vpn_status(refresh: bool = False) -> dict:
+    """Состояние локального VPN. Не блокирует ответ: GeoIP идёт в фоне."""
+    empty = {"active": False, "iface": "", "country": None, "error": None, "pending": False}
+    try:
+        import local_vpn
+        watch = local_vpn.shared()
+        if refresh:
+            watch.poke(force=True)
+        snap = watch.snapshot()
+        return snap if isinstance(snap, dict) else empty
+    except Exception:
+        log.info("local vpn status failed")
+        return empty
+
+
 def render_html(snapshot: dict = None, demo: bool = False, settings_token: str = None,
                 first_run: bool = False, animations: bool = True) -> str:
     html = HTML_PATH.read_text(encoding="utf-8")
@@ -154,6 +169,9 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
                     return
                 if u.path == "/api/health":
                     return self._json({"ok": True, "time": time.time(), "app": "amnezia-monitor"})
+                if u.path == "/api/local-vpn":
+                    refresh = (q.get("refresh") or [""])[0] in ("1", "true", "yes")
+                    return self._json(local_vpn_status(refresh))
                 cfg_now = get_cfg()
                 store = store_factory()
                 try:

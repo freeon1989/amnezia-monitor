@@ -119,6 +119,7 @@ fun HomeScreen(
                             },
                             fontWeight = FontWeight.SemiBold,
                         )
+                        if (phone.tunnel.active) VpnCountryPill(phone)
                         val sub = when {
                             home.selectedTab == PHONE && phone.sampling -> "туннель обновляется..."
                             home.selectedTab == PHONE && phone.sampledAt != null -> "туннель ${fmtClock(phone.sampledAt)}"

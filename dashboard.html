@@ -115,6 +115,10 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;ma
 .pulse{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 #34d39988;animation:p 2s infinite}
 @keyframes p{70%{box-shadow:0 0 0 8px #34d39900}100%{box-shadow:0 0 0 0 #34d39900}}
 .badge{padding:3px 9px;border-radius:999px;font-size:12px;background:#fbbf2422;color:var(--amber);border:1px solid #fbbf2455}
+.vpn-pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 10px;border-radius:999px;font:inherit;font-size:12px;line-height:1.3;cursor:pointer;
+  background:rgba(52,211,153,.14);color:#bbf7d0;border:1px solid rgba(52,211,153,.45)}
+.vpn-pill img{width:18px;height:13px;border-radius:2px;object-fit:cover;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+.vpn-pill span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font:inherit;font-size:13px;color:var(--muted);background:none;border:0;padding:4px 2px;user-select:none}
 .toggle i{width:36px;height:20px;border-radius:20px;background:#2a2450;position:relative;transition:background-color .3s}
 .toggle i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .3s}
@@ -330,7 +334,7 @@ html.noanim .petals{display:none}
   <header>
     <div class="brand"><div class="logo">A</div>
       <div><h1>Amnezia <span>Monitor</span></h1><small>мониторинг ваших VPN-серверов · только чтение</small></div></div>
-    <div class="upd"><span id="badge"></span><span class="pulse" id="pulse"></span><span id="upd">загрузка…</span>
+    <div class="upd"><span id="localVpn"></span><span id="badge"></span><span class="pulse" id="pulse"></span><span id="upd">загрузка…</span>
       <button class="toggle" id="animBtn" type="button" title="Анимации: свечение, лепестки, «дыхание» героини"><i></i>Анимации</button><span id="navbtn"></span></div>
   </header>
   <div id="updBanner" hidden></div>
@@ -1822,6 +1826,36 @@ function renderUpdate(){
   const h = upBannerHtml(); b.hidden = !h; b.innerHTML = h;
   const box = $("updBox"); if(box) box.innerHTML = upBoxHtml();
 }
+
+let localVpn = null;
+async function loadLocalVpn(force){
+  if(STATIC) return;
+  try{ localVpn = await getJSON("/api/local-vpn"+(force?"?refresh=1":"")); }
+  catch(e){ return; }
+  renderLocalVpn();
+  if(force){
+    setTimeout(()=>loadLocalVpn(false), 1200);
+    setTimeout(()=>loadLocalVpn(false), 4000);
+  }
+}
+function renderLocalVpn(){
+  const el = $("localVpn"); if(!el) return;
+  const v = localVpn;
+  if(!v || !v.active){ el.innerHTML = ""; return; }
+  const c = v.country;
+  if(!c || !c.country){
+    el.innerHTML = '<button type="button" class="vpn-pill" id="vpnPill">VPN активен</button>';
+  } else {
+    const mark = c.flag_url
+      ? `<img src="${esc(c.flag_url)}" alt="">`
+      : `<span class="vpn-emoji">${esc(c.flag||"")}</span>`;
+    const tip = [c.city, c.ip].filter(Boolean).join(" · ");
+    const place = c.city ? ` · ${esc(c.city)}` : "";
+    el.innerHTML = `<button type="button" class="vpn-pill" id="vpnPill" title="${esc(tip)}">${mark}<span>VPN: ${esc(c.country)}${place}</span></button>`;
+  }
+  const b = $("vpnPill"); if(b) b.onclick = () => loadLocalVpn(true);
+}
+if(!STATIC){ loadLocalVpn(false); setInterval(()=>loadLocalVpn(false), 8000); }
 
 if(META.demo) $("badge").innerHTML='<span class="badge">демо-данные</span>';
 makePetals();

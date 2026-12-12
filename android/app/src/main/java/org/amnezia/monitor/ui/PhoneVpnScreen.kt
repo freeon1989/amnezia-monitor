@@ -1,5 +1,6 @@
 package org.amnezia.monitor.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -22,13 +23,18 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.amnezia.monitor.data.PhoneVpn
+import java.util.Locale
 import org.amnezia.monitor.data.fmtBytes
 import org.amnezia.monitor.data.fmtClock
 import org.amnezia.monitor.data.fmtMs
@@ -72,10 +78,77 @@ fun LazyListScope.phoneVpnSection(
 }
 
 @Composable
+fun VpnFlag(code: String, width: Dp) {
+    val cc = code.trim().lowercase(Locale.US)
+    if (ThemeRes.FLAGS.containsKey(cc)) {
+        FlagImage(cc, width)
+    } else {
+        Text(PhoneVpn.countryFlag(code).ifBlank { "🌐" }, fontSize = (width.value * 0.72f).sp)
+    }
+}
+
+/** Компактный бейдж шапки: флаг и русское имя, либо «VPN активен», если страну ещё не узнали. */
+@Composable
+fun VpnCountryPill(phone: PhoneVpn.PhoneUi) {
+    if (!phone.tunnel.active) return
+    val exit = PhoneVpn.shownVpnExit(
+        phone.tunnel.active, phone.exit, phone.exitBoundKey, phone.tunnel.iface, phone.tunnel.addresses,
+    )
+    val emoji = exit != null && !ThemeRes.FLAGS.containsKey(exit.countryCode.trim().lowercase(Locale.US))
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Green.copy(alpha = 0.16f))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (exit != null && !emoji) VpnFlag(exit.countryCode, 16.dp)
+        Text(
+            PhoneVpn.widgetVpnText(true, exit?.countryCode.orEmpty(), exit?.country.orEmpty(), includeFlagEmoji = emoji),
+            color = Green,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun VpnCountryBanner(phone: PhoneVpn.PhoneUi) {
+    if (!phone.tunnel.active) return
+    val exit = PhoneVpn.shownVpnExit(
+        phone.tunnel.active, phone.exit, phone.exitBoundKey, phone.tunnel.iface, phone.tunnel.addresses,
+    )
+    if (exit == null) {
+        Text(
+            if (phone.exitError != null) "VPN активен · страна выхода недоступна" else "VPN активен · узнаём страну…",
+            color = TextMain,
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        VpnFlag(exit.countryCode, 36.dp)
+        Column {
+            Text(
+                PhoneVpn.russianCountryName(exit.countryCode, exit.country),
+                color = TextMain,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            val sub = listOfNotNull(exit.city, exit.ip).joinToString(" · ")
+            if (sub.isNotBlank()) Text(sub, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
 private fun TunnelCard(phone: PhoneVpn.PhoneUi) {
     val t = phone.tunnel
     Card(colors = CardDefaults.cardColors(containerColor = Card), border = GlassBorder, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VpnCountryBanner(phone)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Туннель", color = TextMain, fontWeight = FontWeight.SemiBold)
                 StatusChip(if (t.active) "up" else "down", label = if (t.active) "VPN активен" else "VPN выключен")
@@ -108,13 +181,19 @@ private fun ExitCard(phone: PhoneVpn.PhoneUi) {
             if (e == null) {
                 Text(phone.exitError ?: "Узнаем адрес, когда вкладка открыта.", color = Muted)
             } else {
-                val flag = PhoneVpn.countryFlag(e.countryCode)
-                Text(
-                    listOfNotNull(flag.takeIf { it.isNotEmpty() }, e.country, e.city).joinToString(" · "),
-                    color = TextMain,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(e.ip, color = TextMain, fontFamily = FontFamily.Monospace)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VpnFlag(e.countryCode, 32.dp)
+                    Column {
+                        Text(
+                            PhoneVpn.russianCountryName(e.countryCode, e.country),
+                            color = TextMain,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        val place = listOfNotNull(e.city, e.ip).joinToString(" · ")
+                        if (place.isNotBlank()) Text(place, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 val who = listOfNotNull(e.asn, e.isp).joinToString(" · ").ifBlank { "—" }
                 Text(who, color = Muted, style = MaterialTheme.typography.bodySmall)
                 if (PhoneVpn.domesticExit(e.countryCode)) {
