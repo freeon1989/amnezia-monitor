@@ -2,6 +2,40 @@
 
 # Amnezia Monitor
 
+## ⬇️ Download
+
+**The latest version is always here: [https://github.com/freeon1989/amnezia-monitor/releases/latest](https://github.com/freeon1989/amnezia-monitor/releases/latest)**
+
+[![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-zip-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip)
+[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-apk-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk)
+[![Download for macOS](https://img.shields.io/badge/Download%20for%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg)
+[![version](https://img.shields.io/github/v/release/freeon1989/amnezia-monitor?style=for-the-badge&label=version&color=1f6feb)](https://github.com/freeon1989/amnezia-monitor/releases/latest)
+
+| Platform | Download | Checksum |
+|---|---|---|
+| 🪟 **Windows x64** | [AmneziaMonitor-win-x64.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip) | [.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip.sha256) |
+| 🤖 **Android** | [AmneziaMonitor-android.apk](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk) | [.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk.sha256) |
+| 🍎 **macOS** | [AmneziaMonitor-macos.dmg](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg) · [AmneziaMonitor-macos.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip) | [.dmg.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg.sha256) · [.zip.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip.sha256) |
+
+All releases and changelogs: [Releases page](https://github.com/freeon1989/amnezia-monitor/releases). Installation details are in the platform sections below.
+
+## 📸 Screenshots v2.1.2
+
+Captured in the built-in demo mode (`python app_main.py --demo`): demo servers test1–test4 and documentation-range addresses (203.0.113.x) only.
+
+Main dashboard: a transparent glass strip with the heroine over the shared page background; server tabs wrap neatly, with no white scrollbar.
+
+![AmneziaMonitor v2.1.2: glass heroine strip, wrapped server tabs without a white scrollbar, server cards](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-overview.png)
+
+“Girls gallery”: all 63 countries with search and theme pinning.
+
+![Girls gallery: grid of 63 country heroines and search](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-gallery.png)
+
+Full server page:
+
+![Server tab test1 in v2.1.2: glass header with the Netherlands heroine and status cards](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-full.png)
+
+
 Amnezia Monitor shows the state of your AmneziaVPN servers: reachability, load, containers and connected clients. By default the program only reads data. From the app you can enable, check or disable the DNS query log; VPN settings and other services are left unchanged.
 
 Who it is for: anyone who runs one or more of their own AmneziaVPN servers and wants to see them in one window, without logging in over SSH by hand.
@@ -12,11 +46,11 @@ Platforms:
 - **Android and macOS:** companion apps. They show data from the Windows dashboard on the local network.
 - **Linux:** the same agent from source, if the monitor should run continuously, for example on a VPS.
 
-## Download
+## Installation
 
 [![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-zip-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip)
 [![Download for Android](https://img.shields.io/badge/Download%20for%20Android-apk-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk)
-[![Download for macOS](https://img.shields.io/badge/Download%20for%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.dmg)
+[![Download for macOS](https://img.shields.io/badge/Download%20for%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg)
 [![version](https://img.shields.io/github/v/release/freeon1989/amnezia-monitor?style=for-the-badge&label=version&color=1f6feb)](https://github.com/freeon1989/amnezia-monitor/releases/latest)
 
 ### Windows
@@ -46,13 +80,13 @@ File: [AmneziaMonitor-android.apk](https://github.com/freeon1989/amnezia-monitor
 
 ### macOS
 
-Image [AmneziaMonitor-macos-v1.2.0.dmg](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.dmg) or archive [AmneziaMonitor-macos-v1.2.0.zip](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.zip) (with `.sha256` files). Companion app for macOS 13 and newer: a menu-bar icon, the same dashboard data. You need local-network access and the token from the Windows settings. The build is not signed: first launch via right-click → Open.
+Image [AmneziaMonitor-macos.dmg](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg) or archive [AmneziaMonitor-macos.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip) (with `.sha256` files). Companion app for macOS 13 and newer: a menu-bar icon, the same dashboard data. You need local-network access and the token from the Windows settings. The build is not signed: first launch via right-click → Open.
 
 ## Screenshots
 
 Overview:
 
-![All servers tab: obfuscation badges, block timeline, DNS by client, Russian traffic, and the country heroines](docs/screenshots/dashboard-overview.png)
+![Main dashboard v2.1.2: glass heroine strip, wrapped server tabs, server cards](docs/screenshots/dashboard-overview.png)
 
 The full server page, an offline server, settings and the Android companion are in [docs/screenshots/](docs/screenshots/) (see the [Russian README](README.md) for captions).
 

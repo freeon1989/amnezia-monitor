@@ -2,6 +2,40 @@
 
 # Amnezia Monitor
 
+## ⬇️ Скачать
+
+**Последняя версия всегда здесь: [https://github.com/freeon1989/amnezia-monitor/releases/latest](https://github.com/freeon1989/amnezia-monitor/releases/latest)**
+
+[![Скачать для Windows](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows-zip-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip)
+[![Скачать для Android](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Android-apk-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk)
+[![Скачать для macOS](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg)
+[![версия](https://img.shields.io/github/v/release/freeon1989/amnezia-monitor?style=for-the-badge&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=1f6feb)](https://github.com/freeon1989/amnezia-monitor/releases/latest)
+
+| Платформа | Скачать | Контрольная сумма |
+|---|---|---|
+| 🪟 **Windows x64** | [AmneziaMonitor-win-x64.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip) | [.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip.sha256) |
+| 🤖 **Android** | [AmneziaMonitor-android.apk](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk) | [.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk.sha256) |
+| 🍎 **macOS** | [AmneziaMonitor-macos.dmg](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg) · [AmneziaMonitor-macos.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip) | [.dmg.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg.sha256) · [.zip.sha256](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip.sha256) |
+
+Все релизы и список изменений: [страница Releases](https://github.com/freeon1989/amnezia-monitor/releases). Подробности по установке — ниже в разделе [«Установка»](#установка).
+
+## 📸 Скриншоты v2.1.2
+
+Снято во встроенном демо-режиме (`python app_main.py --demo`): только демо-серверы test1–test4 и адреса из диапазона документации (203.0.113.x). Настоящих IP, имён и ключей нет.
+
+Главная панель: прозрачная стеклянная полоса с героиней поверх общего фона, вкладки серверов аккуратно переносятся на новую строку — без белого скроллбара.
+
+![AmneziaMonitor v2.1.2: стеклянная полоса с героиней, перенесённые вкладки серверов без белого скроллбара, карточки сервера](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-overview.png)
+
+«Галерея девушек»: все 63 страны с поиском и закреплением любой темы.
+
+![«Галерея девушек»: сетка героинь 63 стран и поиск](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-gallery.png)
+
+Страница сервера целиком:
+
+![Вкладка сервера test1 в v2.1.2: стеклянная шапка с героиней Нидерландов и карточки состояния](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-full.png)
+
+
 Amnezia Monitor показывает состояние ваших серверов AmneziaVPN: доступность, нагрузку, контейнеры и подключённых клиентов. По умолчанию программа только читает данные. Из приложения можно включить, проверить или выключить DNS-журнал; настройки VPN и остальные службы при этом не меняются.
 
 Кому подойдёт: тем, кто держит один или несколько своих серверов AmneziaVPN и хочет видеть их в одном окне, без ручного входа по SSH.
@@ -12,11 +46,11 @@ Amnezia Monitor показывает состояние ваших сервер�
 - **Android и macOS:** приложения-спутники. Они показывают данные панели Windows по локальной сети.
 - **Linux:** тот же агент из исходников, если монитор должен работать постоянно, например на VPS.
 
-## Скачать
+## Установка
 
 [![Скачать для Windows](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows-zip-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-win-x64.zip)
 [![Скачать для Android](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Android-apk-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-android.apk)
-[![Скачать для macOS](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.dmg)
+[![Скачать для macOS](https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20macOS-dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg)
 [![версия](https://img.shields.io/github/v/release/freeon1989/amnezia-monitor?style=for-the-badge&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=1f6feb)](https://github.com/freeon1989/amnezia-monitor/releases/latest)
 
 ### Windows
@@ -52,7 +86,7 @@ Windows и Android умеют обновляться сами из [GitHub Relea
 
 ### macOS
 
-Образ [AmneziaMonitor-macos-v1.2.0.dmg](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.dmg) или архив [AmneziaMonitor-macos-v1.2.0.zip](https://github.com/freeon1989/amnezia-monitor/releases/download/v1.2.0/AmneziaMonitor-macos-v1.2.0.zip) (рядом лежат файлы `.sha256`). Приложение-спутник для macOS 13 и новее: значок в строке меню, те же данные панели. Нужны доступ из локальной сети и токен из настроек Windows. Сборка не подписана: первый запуск через правый щелчок и пункт «Открыть». Версия 1.2.0: смена ключа хоста с отпечатками и кнопкой «Доверять новому ключу», журнал Amnezia Unbound. Собирается GitHub Actions (`.github/workflows/build-macos.yml`).
+Образ [AmneziaMonitor-macos.dmg](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.dmg) или архив [AmneziaMonitor-macos.zip](https://github.com/freeon1989/amnezia-monitor/releases/latest/download/AmneziaMonitor-macos.zip) (рядом лежат файлы `.sha256`). Приложение-спутник для macOS 13 и новее: значок в строке меню, те же данные панели. Нужны доступ из локальной сети и токен из настроек Windows. Сборка не подписана: первый запуск через правый щелчок и пункт «Открыть». Версия 1.2.0: смена ключа хоста с отпечатками и кнопкой «Доверять новому ключу», журнал Amnezia Unbound. Собирается GitHub Actions (`.github/workflows/build-macos.yml`).
 
 ## Скриншоты
 
@@ -60,13 +94,15 @@ Windows и Android умеют обновляться сами из [GitHub Relea
 
 ### Обзор
 
+Снимки ниже обновлены до v2.1.2. Остальные снимки разделов показывают прежние версии интерфейса.
+
 Вкладка «Все серверы»: бейджи обфускации, общая шкала блокировок, DNS по клиентам и российский трафик. Справа — героини стран демо-серверов (Нидерланды, Швеция, Казахстан, США).
 
-![Вкладка «Все серверы»: бейджи, шкала блокировок, DNS по клиентам, российский трафик и героини стран](docs/screenshots/dashboard-overview.png)
+![Главная панель v2.1.2: стеклянная полоса с героиней, перенесённые вкладки серверов, карточки сервера](docs/screenshots/dashboard-overview.png)
 
 ### Вся страница сервера
 
-![Вкладка сервера test1: бейджи в ряду вкладок, проверка блокировок, героиня Нидерландов](docs/screenshots/dashboard-full.png)
+![Вкладка сервера test1 в v2.1.2: стеклянная шапка с героиней Нидерландов и карточки состояния](docs/screenshots/dashboard-full.png)
 
 ### Сервер недоступен
 
