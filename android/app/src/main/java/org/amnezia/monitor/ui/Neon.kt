@@ -40,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -331,39 +334,54 @@ fun HeroStage(
     }
 }
 
+/** Низ портрета растворяется, чтобы фигура не упиралась в край полоски. */
+private fun Modifier.portraitBlend(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Black,
+                0.78f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
 /**
- * Баннер под вкладками: фон страны, героиня целиком (голова не обрезается),
- * флаг, русское имя и строка про сервер или VPN поверх тёмного градиента.
+ * Полоска под вкладками. Фон страны уже нарисован на весь экран, поэтому здесь его нет:
+ * стекло, мягкое свечение акцента и портрет целиком (голова выше стекла, низ растворяется).
+ * Слева — флаг, русское имя и строка сервера или VPN.
  */
 @Composable
 fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
     val theme = banner.theme
     val shape = RoundedCornerShape(22.dp)
     val accent = Color(theme.accent)
-    Box(
-        modifier.fillMaxWidth().height(220.dp).clip(shape).border(1.dp, accent.copy(alpha = 0.38f), shape),
-    ) {
-        Image(
-            painterResource(backgroundRes(theme.key)),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize(),
+    val fan = banner.fanKeys.size > 1
+    Box(modifier.fillMaxWidth().height(308.dp)) {
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(176.dp)
+                .clip(shape)
+                .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Color(0xB80C0A18),
+                        0.65f to Color(0x590C0A18),
+                        1f to Color(0x1A0C0A18),
+                    ),
+                ),
         )
         Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xF005040F), Color(0xD205040F), Color(0x6605040F), Color(0x1405040F)),
+            Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).size(280.dp).background(
+                Brush.radialGradient(
+                    listOf(accent.copy(alpha = 0.50f), accent.copy(alpha = 0.14f), Color.Transparent),
                 ),
             ),
         )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0x4005040F), Color.Transparent, Color(0xCC05040F))),
-            ),
-        )
-        if (banner.fanKeys.size > 1) {
-            Box(Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.58f)) {
+        if (fan) {
+            Box(Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.72f)) {
                 banner.fanKeys.forEachIndexed { i, key ->
                     Image(
                         painterResource(heroineRes(key)),
@@ -371,12 +389,12 @@ fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomCenter,
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(bottom = 6.dp)
-                            .fillMaxHeight(0.90f)
-                            .fillMaxWidth(0.46f)
-                            .offset(x = (i * 28).dp)
-                            .zIndex((banner.fanKeys.size - i).toFloat()),
+                            .align(Alignment.BottomEnd)
+                            .fillMaxHeight(if (i == banner.fanKeys.lastIndex / 2) 1f else 0.90f)
+                            .fillMaxWidth(0.42f)
+                            .offset(x = ((banner.fanKeys.lastIndex - i) * -22).dp)
+                            .zIndex((banner.fanKeys.size - i).toFloat())
+                            .portraitBlend(),
                     )
                 }
             }
@@ -386,14 +404,14 @@ fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
                 contentDescription = banner.title,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.BottomEnd,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 6.dp).fillMaxHeight(0.90f).fillMaxWidth(0.44f),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).fillMaxHeight().fillMaxWidth(0.58f).portraitBlend(),
             )
         }
         Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (banner.fanKeys.size > 1) 0.48f else 0.56f).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (fan) 0.42f else 0.56f).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (theme.country.isNotEmpty() && banner.fanKeys.size <= 1) FlagImage(theme.country, 44.dp)
+            if (theme.country.isNotEmpty() && !fan) FlagImage(theme.country, 44.dp)
             Text(
                 banner.title,
                 color = Color.White,

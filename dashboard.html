@@ -12,7 +12,13 @@
   --down:#60a5fa; --up:#c084fc; --radius:18px;
   --accent:#a855f7; --accent2:#22d3ee; --glow:rgba(168,85,247,.55); --accent-a:rgba(168,85,247,.22); --accent-b:rgba(168,85,247,.45);
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:rgba(168,85,247,0.35) transparent}
+html{color-scheme:dark}
+::-webkit-scrollbar{width:8px;height:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(168,85,247,0.35);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:rgba(168,85,247,0.55)}
+::-webkit-scrollbar-corner{background:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;min-height:100vh}
 /* ---- фон: неон, свечение акцента страны, лепестки сакуры ---- */
 .bgfx{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
@@ -38,12 +44,17 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 @keyframes breathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-7px) scale(1.012)}}
 @keyframes logoGlow{0%,86%,100%{box-shadow:0 0 18px var(--glow)}93%{box-shadow:0 0 34px var(--accent),0 0 64px var(--glow)}}
 @keyframes ring{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.8;transform:scale(1.03)}}
-/* ---- раскладка: шапка, вкладки, баннер героини сверху, затем карточки ---- */
+/* ---- раскладка: шапка, вкладки, стеклянная полоска героини, затем карточки ---- */
 .app{position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:20px 22px 40px}
 .wrap{min-width:0}
-.stage{position:relative;height:268px;margin:0 0 16px;border-radius:22px;overflow:hidden;border:1px solid var(--line);
-  background:#07051a;box-shadow:0 10px 40px rgba(0,0,0,.35);transition:border-color 1s,box-shadow 1s}
-.stage:hover{border-color:var(--accent-b);box-shadow:0 0 0 1px var(--accent-a),0 10px 40px var(--accent-a)}
+/* Полоска — стекло поверх уже нарисованного фона страны. Портрет выше полоски и не заперт в карточке. */
+.stage{position:relative;--hero-h:348px;height:208px;margin:152px 0 16px;overflow:visible;background:none;border:0;box-shadow:none}
+.stage-glass{position:absolute;inset:0;z-index:0;border-radius:22px;overflow:hidden;pointer-events:none;
+  border:1px solid rgba(255,255,255,0.08);
+  background:linear-gradient(90deg, rgba(12, 10, 24, 0.72) 0%, rgba(12, 10, 24, 0.35) 65%, rgba(12, 10, 24, 0.10) 100%);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  box-shadow:0 10px 28px rgba(0,0,0,.18);transition:border-color .4s,box-shadow .4s}
+.stage:hover .stage-glass{border-color:rgba(255,255,255,.16);box-shadow:0 12px 32px rgba(0,0,0,.24)}
 .stage-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 32%;z-index:0;opacity:0;transition:opacity 1s ease}
 .stage-bg.on{opacity:1}
 .stage-scrim{position:absolute;inset:0;z-index:2;pointer-events:none;background:
@@ -51,21 +62,15 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
   linear-gradient(180deg,rgba(5,4,15,.28) 0%,transparent 34%,rgba(5,4,15,.72) 100%)}
 .stage-copy{position:absolute;left:0;top:0;bottom:0;width:min(58%,680px);z-index:5;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;
   padding:14px 16px 14px 16px;pointer-events:none}
-/* Круг за героиней справа: флаг страны и кольца нагрузки, не заходят на текст */
-.globe{position:absolute;right:-4%;top:54%;width:min(70%,300px);aspect-ratio:1;translate:0 -52%;border-radius:50%;z-index:1;opacity:0;pointer-events:none;
-  background-color:var(--accent-b);transition:background-color 1s,box-shadow 1s;
-  background-image:radial-gradient(circle at 34% 28%,rgba(255,255,255,.16),transparent 34%),
-    radial-gradient(circle at 50% 50%,transparent 0,rgba(8,5,26,.45) 58%,#07051a 74%);
-  box-shadow:0 0 80px var(--glow),inset 0 0 50px rgba(0,0,0,.55)}
-.globe-flag{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;opacity:0;transition:opacity .9s ease;z-index:0;
-  -webkit-mask-image:radial-gradient(circle,#000 66%,transparent 72%);mask-image:radial-gradient(circle,#000 66%,transparent 72%)}
-.globe-flag.on{opacity:.42}
-.globe-veil{position:absolute;inset:0;border-radius:50%;z-index:1;pointer-events:none;
-  background:radial-gradient(circle at 34% 28%,rgba(255,255,255,.12),transparent 36%),
-    repeating-linear-gradient(90deg,transparent 0 26px,rgba(235,225,255,.14) 26px 27px),
-    repeating-linear-gradient(0deg,transparent 0 26px,rgba(235,225,255,.10) 26px 27px),
-    radial-gradient(circle at 50% 50%,rgba(8,5,26,.12) 0,rgba(8,5,26,.5) 58%,#07051a 76%)}
-.globe-rings{position:absolute;inset:-9px;width:calc(100% + 18px);height:calc(100% + 18px);z-index:2;pointer-events:none;overflow:visible}
+.hero-banner .stage-copy{justify-content:center;gap:8px;padding:16px 18px}
+/* Мягкое свечение акцента за портретом. Кольца нагрузки остаются, но без диска флага и сетки. */
+.globe{position:absolute;right:2%;bottom:-6%;width:min(48%,calc(var(--hero-h) * .78));aspect-ratio:1;border-radius:50%;z-index:1;opacity:1;pointer-events:none;
+  background:radial-gradient(circle at 58% 46%, var(--glow) 0%, transparent 66%)}
+.globe-flag{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;opacity:0;z-index:0;
+  -webkit-mask-image:radial-gradient(circle,#000 62%,transparent 74%);mask-image:radial-gradient(circle,#000 62%,transparent 74%)}
+.globe-flag.on{opacity:0}
+.globe-veil{position:absolute;inset:0;border-radius:50%;z-index:1;pointer-events:none;opacity:0}
+.globe-rings{position:absolute;inset:8%;width:84%;height:84%;z-index:2;pointer-events:none;overflow:visible;opacity:.28}
 .globe-rings .trk{fill:none;stroke:rgba(235,225,255,.18);stroke-width:2.4}
 .globe-rings .trk.thin{stroke-width:1.5;stroke:rgba(235,225,255,.12)}
 .globe-rings .arc{fill:none;stroke:var(--accent);stroke-width:2.6;stroke-linecap:round;transition:stroke-dasharray .9s ease,stroke .9s ease}
@@ -73,30 +78,32 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 .globe-rings.down .trk,.globe-rings.down .trk.thin{stroke:rgba(111,104,152,.35)}
 .globe-rings.down .arc{stroke:#6f6898}
 html.noanim .globe-rings .arc{transition:none!important}
-/* Героиня справа во всю высоту баннера: contain, голова не обрезается */
-.hero{position:absolute;right:8px;bottom:8px;width:min(40%,320px);height:calc(100% - 16px);object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;z-index:4;
-  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 8px 16px rgba(0,0,0,.45));pointer-events:none}
+/* Портрет выше стеклянной полоски: contain, голова не обрезается, низ растворяется */
+.hero{position:absolute;right:1%;bottom:0;width:auto;max-width:46%;height:var(--hero-h);object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;z-index:4;
+  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 12px 18px rgba(0,0,0,.28));pointer-events:none;
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 82%,transparent 100%);mask-image:linear-gradient(180deg,#000 0%,#000 82%,transparent 100%)}
 .hero.on{opacity:1}
 /* Вкладка «Все серверы»: несколько героинь веером из тех же файлов */
-.cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none}
+.cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none;overflow:visible}
 .stage.cast-on .cast{display:block}
 .stage.cast-on .hero{opacity:0;animation:none}
-.cast-hero{position:absolute;bottom:0;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;
-  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 0 14px var(--accent-b))}
+.cast-hero{position:absolute;bottom:0;width:auto;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;
+  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 10px 16px rgba(0,0,0,.28));pointer-events:none;
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%);mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%)}
 .cast-hero.on{opacity:1}
 .cast-hero:nth-child(2){animation-delay:.7s}
 .cast-hero:nth-child(3){animation-delay:1.4s}
 .cast-hero:nth-child(4){animation-delay:2.1s}
-.cast[data-n="1"] .cast-hero:nth-child(1){left:12%;width:76%;height:100%;z-index:3}
-.cast[data-n="2"] .cast-hero:nth-child(1){left:0;width:56%;height:94%;z-index:2}
-.cast[data-n="2"] .cast-hero:nth-child(2){right:0;width:58%;height:100%;z-index:3}
-.cast[data-n="3"] .cast-hero:nth-child(1){left:-4%;width:44%;height:88%;z-index:1}
-.cast[data-n="3"] .cast-hero:nth-child(2){left:28%;width:48%;height:100%;z-index:3}
-.cast[data-n="3"] .cast-hero:nth-child(3){right:-4%;width:44%;height:90%;z-index:2}
-.cast[data-n="4"] .cast-hero:nth-child(1){left:-8%;width:38%;height:84%;z-index:1}
-.cast[data-n="4"] .cast-hero:nth-child(2){left:14%;width:40%;height:96%;z-index:3}
-.cast[data-n="4"] .cast-hero:nth-child(3){left:40%;width:40%;height:100%;z-index:4}
-.cast[data-n="4"] .cast-hero:nth-child(4){right:-8%;width:38%;height:88%;z-index:2}
+.cast[data-n="1"] .cast-hero:nth-child(1){right:6%;height:var(--hero-h);z-index:3}
+.cast[data-n="2"] .cast-hero:nth-child(1){right:16%;height:calc(var(--hero-h) * .9);z-index:2}
+.cast[data-n="2"] .cast-hero:nth-child(2){right:1%;height:var(--hero-h);z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(1){right:18%;height:calc(var(--hero-h) * .86);z-index:1}
+.cast[data-n="3"] .cast-hero:nth-child(2){right:8%;height:var(--hero-h);z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(3){right:0;height:calc(var(--hero-h) * .92);z-index:2}
+.cast[data-n="4"] .cast-hero:nth-child(1){right:20%;height:calc(var(--hero-h) * .82);z-index:1}
+.cast[data-n="4"] .cast-hero:nth-child(2){right:13%;height:calc(var(--hero-h) * .94);z-index:3}
+.cast[data-n="4"] .cast-hero:nth-child(3){right:6%;height:var(--hero-h);z-index:4}
+.cast[data-n="4"] .cast-hero:nth-child(4){right:0;height:calc(var(--hero-h) * .88);z-index:2}
 
 .stage-flag{position:static;width:48px;height:36px;border-radius:8px;object-fit:cover;display:none;align-self:flex-start;
   box-shadow:0 0 0 1px rgba(255,255,255,.28),0 0 16px var(--glow)}
@@ -133,7 +140,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;ma
 .toggle.on i{background:var(--accent)}.toggle.on i::after{left:18px}
 .toggle:hover{color:var(--text)}
 /* ---- вкладки серверов с флагами ---- */
-nav.tabs{display:flex;gap:10px;flex-wrap:nowrap;overflow-x:auto;margin-bottom:16px;padding-bottom:2px}
+nav.tabs{display:flex;gap:10px;flex-wrap:wrap;overflow:visible;margin-bottom:16px;padding-bottom:2px}
 .tab{flex:0 0 auto}
 .tab{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:15px;padding:9px 14px 9px 10px;display:flex;align-items:center;gap:10px;
   min-width:160px;transition:border-color .3s,box-shadow .3s,transform .2s,background-color .3s;text-align:left;font:inherit;position:relative}
@@ -325,11 +332,11 @@ html.noanim .petals{display:none}
 .tune-item{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:13px}
 @media (max-width:1380px){.row2{grid-template-columns:300px 1fr}.set-grid{grid-template-columns:1fr}}
 @media (max-width:1240px){.row4{grid-template-columns:1fr}}
-@media (max-width:1100px){.row4{grid-template-columns:1.25fr 1fr}.stage{height:240px}.stage-copy{width:min(62%,680px)}}
-@media (max-height:700px){.stage{height:210px}.caption b{font-size:18px}#capSub,.stage-load{font-size:12px}}
+@media (max-width:1100px){.row4{grid-template-columns:1.25fr 1fr}.stage-copy{width:min(62%,680px)}}
+@media (max-height:700px){.stage{--hero-h:260px;height:156px;margin-top:116px}.caption b{font-size:18px}#capSub,.stage-load{font-size:12px}}
 @media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}}
-@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}.stage{height:220px}
-  .hero{width:min(46%,200px)}.stage-copy{width:60%}.caption b{font-size:18px}.gallery-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}.stage{--hero-h:240px;height:150px;margin-top:100px}
+  .hero{max-width:54%}.stage-copy{width:60%}.caption b{font-size:18px}.gallery-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
   .tab{min-width:132px;padding:8px 10px 8px 8px}
   .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}
   .tlrow{grid-template-columns:92px 1fr}}
@@ -380,8 +387,7 @@ html.noanim .petals{display:none}
   </section>
   <nav class="tabs" id="tabs"></nav>
   <aside class="stage hero-banner" id="stage" aria-label="Героиня страны">
-    <img class="stage-bg" id="sbA" alt=""><img class="stage-bg" id="sbB" alt="">
-    <div class="stage-scrim"></div>
+    <div class="stage-glass" aria-hidden="true"></div>
     <div class="globe" id="globe">
       <img class="globe-flag" id="gfA" alt=""><img class="globe-flag" id="gfB" alt="">
       <div class="globe-veil"></div>
@@ -396,8 +402,8 @@ html.noanim .petals{display:none}
     <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
     <div class="stage-copy">
       <img class="stage-flag" id="stFlag" alt="">
-      <div class="stage-load" id="stageLoad"></div>
       <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
+      <div class="stage-load" id="stageLoad"></div>
     </div>
   </aside>
   <section class="card" id="homeBoard" hidden></section>
@@ -554,15 +560,6 @@ function applyCast(themes){
   }
   armCastCycle();
 }
-let sbTurn = 0;
-function paintStageBg(t){
-  const bgs=[$("sbA"),$("sbB")]; if(!bgs[0]) return;
-  const bn=bgs[sbTurn^1], bp=bgs[sbTurn];
-  const url=t.background || ("/theme/backgrounds/bg_"+(t.key||"default")+".webp");
-  const show=()=>{ bn.classList.add("on"); bp.classList.remove("on"); sbTurn^=1; };
-  if(bn.getAttribute("src")===url && bn.complete) show();
-  else { bn.onload=show; bn.onerror=()=>{}; bn.src=url; }
-}
 function setBannerText(t, sub){
   $("capName").textContent = (t && t.country_name) || "Amnezia";
   $("capSub").textContent = sub || (t && t.country_name ? "сервер · "+t.country.toUpperCase() : "neon latex");
@@ -577,8 +574,7 @@ function applyTheme(t, sub){
   if(stage) stage.classList.remove("cast-on");
   clearInterval(castTimer); castTimer=null; bgCycle=[];
   paintChrome(t);
-  paintStageBg(t);
-  // героиня: две картинки, новая проявляется поверх старой (crossfade), целиком, без обрезки головы
+  // героиня: две картинки, новая проявляется поверх старой (crossfade), целиком, без обрезки головы. Фон страны уже на всей странице.
   const imgs=[$("heroA"),$("heroB")], next=imgs[heroTurn^1], prev=imgs[heroTurn];
   const show=()=>{ next.classList.add("on"); prev.classList.remove("on"); heroTurn^=1; };
   if(next.getAttribute("src")===t.heroine && next.complete) show();
