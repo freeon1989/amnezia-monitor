@@ -23,9 +23,9 @@ All releases and changelogs: [Releases page](https://github.com/freeon1989/amnez
 
 Captured in the built-in demo mode (`python app_main.py --demo`): demo servers test1–test4 and documentation-range addresses (203.0.113.x) only.
 
-Main dashboard: a transparent glass strip with the heroine over the shared page background; server tabs wrap neatly, with no white scrollbar.
+Main dashboard: the country heroine stands full-height on the right edge of the screen, and the cards and tabs stay on the left and clickable. Server tabs wrap onto the next line, with no white scrollbar.
 
-![AmneziaMonitor v2.1.2: glass heroine strip, wrapped server tabs without a white scrollbar, server cards](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-overview.png)
+![AmneziaMonitor: the Netherlands heroine standing full-height on the right, server tabs and cards on the left](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-overview.png)
 
 “Girls gallery”: all 63 countries with search and theme pinning.
 
@@ -33,7 +33,7 @@ Main dashboard: a transparent glass strip with the heroine over the shared page 
 
 Full server page:
 
-![Server tab test1 in v2.1.2: glass header with the Netherlands heroine and status cards](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-full.png)
+![Server tab test1: the Netherlands heroine stands full-height on the right, status cards stay on the left](https://raw.githubusercontent.com/freeon1989/amnezia-monitor/main/docs/screenshots/dashboard-full.png)
 
 
 Amnezia Monitor shows the state of your AmneziaVPN servers: reachability, load, containers and connected clients. By default the program only reads data. From the app you can enable, check or disable the DNS query log; VPN settings and other services are left unchanged.
@@ -86,7 +86,7 @@ Image [AmneziaMonitor-macos.dmg](https://github.com/freeon1989/amnezia-monitor/r
 
 Overview:
 
-![Main dashboard v2.1.2: glass heroine strip, wrapped server tabs, server cards](docs/screenshots/dashboard-overview.png)
+![Main dashboard: heroine full-height on the right, wrapped server tabs, cards on the left](docs/screenshots/dashboard-overview.png)
 
 The full server page, an offline server, settings and the Android companion are in [docs/screenshots/](docs/screenshots/) (see the [Russian README](README.md) for captions).
 
@@ -103,7 +103,7 @@ Optional cascade mode (v1.6.0, off by default):
 - “All servers” tab (v1.7.1, first in the row). Obfuscation badges, the shared block timeline, DNS by client and Russian traffic. A specific server tab no longer shows that summary. The selected tab is remembered. “Set up all servers” first only reads, then shows a checklist and runs it after confirmation. What is already set up is skipped. The VPN config is not changed.
 - The obfuscation badge only reads the AmneziaWG interface (`awg show` and the config). Green “AWG (header protection)” means a header-protection key, S3/S4 or RandomTrailers is present. Amber “handshake like WireGuard” is only the older AmneziaWG with H1–H4 = 1–4 and none of those signs. The header-protection key value is never stored or shown.
 - Russian traffic by client (v1.7.0, opt-in, off by default, read-only). The button takes snapshots of the container `conntrack` table: tunnel address, destination address and port, packets and bytes when the line has them. Names come from allowed-ips and clientsTable. Country-by-IP uses a local copy of the public RIPE list (a separate download button; client addresses are not sent anywhere). `.ru` / `.рф` / `.su` and a static list of well-known services are counted from the DNS log without that list. The home block shows share, volume, top domains and networks, and the last time; a client with such traffic is highlighted, and the block timeline gets its own mark. The snapshot is read on the host, inside the container network namespace (`nsenter` and `conntrack`, then `/proc/<pid>/net/nf_conntrack`, then a short `tcpdump`). If the host has neither conntrack nor tcpdump, the panel says which method failed and offers “Install conntrack on the server” — only after a click, and containers are not restarted. The hint on screen: with a full tunnel, Russian apps exit from the server address, so those domains and apps are better split out of the VPN. This is an observation, not proof.
-- “Neon Latex” appearance: a full-height heroine that grows with the window; a soft country flag and load rings behind her (outer arc is CPU, inner is memory). A country-city background, flag colours, an Animations toggle. The same look is used in the Android app. Flags are [flag-icons](https://github.com/lipis/flag-icons) (MIT).
+- “Neon Latex” appearance: on a wide screen the heroine stands full-height on the right and does not take clicks; cards stay on the left. On a narrow screen she stays in the flow beside the caption and does not cover buttons. A soft country flag and load rings sit behind her (outer arc is CPU, inner is memory). A country-city background, flag colours, an Animations toggle. The same idea is used in the Android app. Flags are [flag-icons](https://github.com/lipis/flag-icons) (MIT).
 - Block checks: SSH and VPN ports are tested from this PC and from check-host.net nodes in Russia and abroad. The dashboard shows a verdict, “Russia” and “World” tabs, latencies and a “Check now” button.
 - Notifications in Telegram or the console, plus an optional daily summary.
 - History in a local SQLite database. The program does not change VPN settings.

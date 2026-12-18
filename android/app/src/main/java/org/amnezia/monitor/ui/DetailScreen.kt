@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,19 +106,23 @@ fun DetailScreen(
             )
         },
     ) { padding ->
+        val wide = wideHeroineLayout(LocalConfiguration.current.screenWidthDp)
+        Row(Modifier.fillMaxSize().padding(padding)) {
         PullToRefreshBox(
             isRefreshing = state.refreshing,
             onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
         ) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaddingValues(16.dp)),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                HeroStage(
-                    theme, LocalAccent.current, LocalAccent2.current,
-                    cpu = detail?.current?.cpu, mem = detail?.current?.mem, status = detail?.current?.status,
-                )
+                if (!wide) {
+                    HeroStage(
+                        theme, LocalAccent.current, LocalAccent2.current,
+                        cpu = detail?.current?.cpu, mem = detail?.current?.mem, status = detail?.current?.status,
+                    )
+                }
                 if (servers.size > 1) ServerSwitcher(servers, isCurrent, onSwitch)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onCheckBlock, enabled = !checking) { Text(if (checking) "Проверяем…" else "Проверить блокировку") }
@@ -137,6 +142,8 @@ fun DetailScreen(
                 state.error?.let { ErrorBanner(it) }
                 if (detail != null) DetailBody(detail)
             }
+        }
+        if (wide) HeroineRail(listOf(theme.key), Modifier.weight(0.48f).fillMaxHeight())
         }
     }
 }
