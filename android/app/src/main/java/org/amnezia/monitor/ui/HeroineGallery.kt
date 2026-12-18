@@ -207,10 +207,10 @@ private fun HeroinePreview(
             contentDescription = spec.name,
             contentScale = ContentScale.Fit,
             alignment = Alignment.BottomEnd,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp).fillMaxHeight(0.88f).fillMaxWidth(0.58f),
+            modifier = Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.52f),
         )
         Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.62f).padding(16.dp),
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.46f).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FlagImage(code, 48.dp)
