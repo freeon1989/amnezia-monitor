@@ -32,6 +32,11 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            Image("BrandIcon")
+                .resizable()
+                .renderingMode(.original)
+                .interpolation(.high)
+                .frame(width: 18, height: 18)
             Image(systemName: symbol)
             if !title.isEmpty {
                 Text(title)

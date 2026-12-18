@@ -5,17 +5,20 @@ import os
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = SPECPATH
-icon_path = None
-try:  # значок генерируется из того же рисунка, что и значок в трее
-    import sys
-    sys.path.insert(0, ROOT)
-    from app_main import make_icon_image
-    os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
-    icon_path = os.path.join(ROOT, "build", "AmneziaMonitor.ico")
-    make_icon_image().save(icon_path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)])
-except Exception as e:  # без значка .exe всё равно соберётся
-    print("WARNING: icon not generated:", e)
-    icon_path = None
+# Готовый многоразмерный .ico (16…256). Если файла нет — собираем из мастер-PNG.
+icon_path = os.path.join(ROOT, "assets", "brand", "AmneziaMonitor.ico")
+if not os.path.isfile(icon_path):
+    try:
+        from PIL import Image
+        master = Image.open(os.path.join(ROOT, "assets", "brand", "icon-1024.png")).convert("RGBA")
+        os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
+        icon_path = os.path.join(ROOT, "build", "AmneziaMonitor.ico")
+        master.save(icon_path, format="ICO", sizes=[
+            (16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256),
+        ])
+    except Exception as e:  # без значка .exe всё равно соберётся
+        print("WARNING: icon not generated:", e)
+        icon_path = None
 
 hidden = [
     "amnezia_monitor", "app_main", "app_settings", "app_window", "hostkeys", "secrets_store", "dashboard", "dashboard_api", "dns_setup", "blockcheck", "updater", "version",
@@ -56,6 +59,10 @@ a = Analysis(
         (os.path.join(ROOT, "deploy", "amnezia-dns-log-cleanup.sh"), "deploy"),
         (os.path.join(ROOT, "deploy", "amnezia-dns-log-cleanup.service"), "deploy"),
         (os.path.join(ROOT, "deploy", "amnezia-dns-log-cleanup.timer"), "deploy"),
+        # трей читает icon-1024.png, панель — icon-128.png и favicon.ico
+        (os.path.join(ROOT, "assets", "brand", "icon-1024.png"), os.path.join("assets", "brand")),
+        (os.path.join(ROOT, "assets", "brand", "icon-128.png"), os.path.join("assets", "brand")),
+        (os.path.join(ROOT, "assets", "brand", "favicon.ico"), os.path.join("assets", "brand")),
     ] + wv_datas,
     hiddenimports=hidden,
     excludes=["tkinter", "IPython", "matplotlib", "numpy"],

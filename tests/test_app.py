@@ -382,6 +382,28 @@ class AppMode(unittest.TestCase):
             self.skipTest("Pillow не установлен")
         img = app_main.make_icon_image()
         self.assertEqual(img.size, (64, 64))
+        self.assertEqual(img.mode, "RGBA")
+        # Скругление: углы прозрачные, а не залитый квадрат старого градиента.
+        self.assertEqual(img.getpixel((0, 0))[3], 0)
+        self.assertEqual(img.getpixel((63, 0))[3], 0)
+        self.assertGreater(img.getpixel((32, 32))[3], 200)
+        # Бирюзовый визор/кромка остаются после уменьшения.
+        pixels = getattr(img, "get_flattened_data", img.getdata)()
+        self.assertGreater(max(px[1] for px in pixels), 180)
+
+    def test_windows_icon_has_required_sizes(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow не установлен")
+        path = app_main.brand_dir() / "AmneziaMonitor.ico"
+        self.assertTrue(path.is_file(), path)
+        with Image.open(path) as ico:
+            sizes = set(ico.info.get("sizes") or [])
+            if hasattr(ico, "ico"):
+                sizes |= set(ico.ico.sizes())
+        for side in (16, 24, 32, 48, 64, 128, 256):
+            self.assertIn((side, side), sizes)
 
 
 if __name__ == "__main__":

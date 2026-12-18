@@ -29,6 +29,10 @@ log = logging.getLogger("amnezia_monitor.dashboard")
 # В собранном .exe (PyInstaller) файлы данных лежат в sys._MEIPASS
 _BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 HTML_PATH = _BASE / "dashboard.html"
+_BRAND = {
+    "/brand/icon.png": (_BASE / "assets" / "brand" / "icon-128.png", "image/png"),
+    "/favicon.ico": (_BASE / "assets" / "brand" / "favicon.ico", "image/x-icon"),
+}
 MAX_BODY = 64 * 1024
 LOCAL_HOSTNAMES = ("127.0.0.1", "localhost", "[::1]")
 
@@ -151,6 +155,13 @@ def make_handler(store_factory, cfg, demo=False, settings=None):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             try:
+                brand = _BRAND.get(u.path)
+                if brand is not None:
+                    try:
+                        data = brand[0].read_bytes()
+                    except OSError:
+                        return self._json({"error": "not found"}, 404)
+                    return self._send(200, data, brand[1], cache="max-age=86400")
                 if u.path.startswith("/theme/"):     # флаги и героини из theme_assets (белый список имён)
                     found = theme.asset(u.path)
                     if not found:
