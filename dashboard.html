@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Amnezia Monitor</title>
+<link rel="icon" type="image/png" href="/brand/icon.png">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <style>
 :root{
   --bg:#07051a; --bg2:rgba(14,9,38,.78); --card:rgba(22,14,52,.72); --card2:rgba(255,255,255,.06); --line:rgba(190,160,255,.16);
@@ -127,7 +129,7 @@ html.noanim .globe-rings .arc{transition:none!important}
 /* ---- шапка ---- */
 header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:12px;flex:1 1 240px;min-width:min(100%,220px)}
-.logo{width:42px;min-width:42px;height:42px;flex:none;border-radius:13px;background:linear-gradient(135deg,#a855f7,#3b0a7a);display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;
+.logo{width:42px;min-width:42px;height:42px;flex:none;border-radius:13px;object-fit:cover;background:#010509;display:block;
   box-shadow:0 0 18px var(--glow);animation:logoGlow 7s ease-in-out infinite;transition:box-shadow 1s}
 .brand h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.4px}
 .brand h1 span{color:var(--accent);text-shadow:0 0 12px var(--glow);transition:color 1s}
@@ -385,7 +387,7 @@ html.noanim .petals{display:none}
 <div class="app">
 <div class="wrap">
   <header>
-    <div class="brand"><div class="logo">A</div>
+    <div class="brand"><img class="logo" src="/brand/icon.png" alt="">
       <div><h1>Amnezia <span>Monitor</span></h1><small>мониторинг ваших VPN-серверов · только чтение</small></div></div>
     <div class="upd"><span id="localVpn"></span><span id="badge"></span><span class="pulse" id="pulse"></span><span id="upd">загрузка…</span>
       <button class="hbtn" id="galleryBtn" type="button">Галерея девушек</button>

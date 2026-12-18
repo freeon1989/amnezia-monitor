@@ -211,20 +211,28 @@ def update_check_loop(updates, stop: threading.Event, first_delay: float = 6.0, 
 
 
 # --------------------------------------------------------------------------- трей
-def make_icon_image():
+def brand_dir() -> Path:
+    """Картинки значка. В .exe они лежат рядом с dashboard.html (sys._MEIPASS)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "assets" / "brand"
+
+
+def make_icon_image(size: int = 64):
+    """Значок трея: тот же неоновый портрет, что у окна и .exe. Углы за скруглением прозрачные."""
     from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    for i in range(64):   # градиент индиго -> бирюзовый
-        r, g, b = int(99 + (34 - 99) * i / 63), int(102 + (211 - 102) * i / 63), int(241 + (238 - 241) * i / 63)
-        d.line([(i, 0), (0, i)], fill=(r, g, b, 255))
-        d.line([(63, i), (i, 63)], fill=(r, g, b, 255))
-    mask = Image.new("L", (64, 64), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, 63, 63], 14, fill=255)
-    img.putalpha(mask)
-    d = ImageDraw.Draw(img)
-    d.polygon([(32, 12), (50, 52), (41, 52), (32, 30), (23, 52), (14, 52)], fill=(255, 255, 255, 255))
-    d.rectangle([24, 40, 40, 45], fill=(255, 255, 255, 255))
+    path = brand_dir() / "icon-1024.png"
+    try:
+        with Image.open(path) as src:
+            img = src.convert("RGBA")
+            img.load()
+            img = img.copy()
+    except OSError:
+        log.warning("Нет файла значка %s — рисую запасной", path)
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        ImageDraw.Draw(img).rounded_rectangle([0, 0, size - 1, size - 1], max(4, size // 5), fill=(1, 5, 9, 255))
+        return img
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.Resampling.LANCZOS)
     return img
 
 

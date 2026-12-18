@@ -28,6 +28,11 @@ struct RootView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
+            Image("BrandIcon")
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Amnezia Monitor").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
                 Text(subtitle).font(.caption).foregroundStyle(Theme.muted)

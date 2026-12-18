@@ -1,5 +1,6 @@
 package org.amnezia.monitor.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -39,11 +42,15 @@ import androidx.compose.ui.text.font.FontFamily
 import org.amnezia.monitor.data.HostKeyMismatch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.amnezia.monitor.HomeUi
+import org.amnezia.monitor.R
 import org.amnezia.monitor.data.ServerSummary
 import org.amnezia.monitor.data.blockLabel
 import org.amnezia.monitor.data.fmtAgo
@@ -118,7 +125,17 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painterResource(R.drawable.brand_icon),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(11.dp)),
+                        )
+                        Column {
                         Text(
                             androidx.compose.ui.text.buildAnnotatedString {
                                 append("Amnezia ")
@@ -141,6 +158,7 @@ fun HomeScreen(
                             else -> "только чтение"
                         }
                         Text(sub, style = MaterialTheme.typography.labelMedium, color = Muted)
+                        }
                     }
                 },
                 actions = {
