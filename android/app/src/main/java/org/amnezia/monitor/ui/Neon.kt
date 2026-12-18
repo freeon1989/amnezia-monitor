@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -40,9 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -216,8 +213,8 @@ fun loadTint(pct: Double?, up: Boolean, accent: Color): Color {
 }
 
 /**
- * Сцена экрана сервера: героиня на всю высоту карточки (растёт вместе с экраном),
- * в круге за ней — мягкий флаг страны и кольца нагрузки (снаружи CPU, внутри память).
+ * Узкий экран сервера: карточка в потоке, фигура справа на всю высоту карточки, без обрезки кадра.
+ * В круге за ней — мягкий флаг страны и кольца нагрузки (снаружи CPU, внутри память).
  */
 @Composable
 fun HeroStage(
@@ -244,8 +241,8 @@ fun HeroStage(
             .background(Brush.verticalGradient(listOf(Color(0x0DFFFFFF), Color(0x5907051A)))),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val side = minOf(maxWidth * 0.92f, maxHeight * 0.78f)
-            Box(Modifier.align(Alignment.Center).size(side).offset(y = -maxHeight * 0.04f)) {
+            val side = minOf(maxWidth * 0.62f, maxHeight * 0.58f)
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp).size(side)) {
                 Crossfade(targetState = flagRes, animationSpec = tween(if (anim) 700 else 0), label = "gflag") { res ->
                     if (res != null) {
                         Image(
@@ -292,27 +289,32 @@ fun HeroStage(
                 }
             }
         }
-        Crossfade(targetState = theme.key, animationSpec = tween(if (anim) 800 else 0), label = "hero", modifier = Modifier.fillMaxSize()) { key ->
+        Crossfade(
+            targetState = theme.key,
+            animationSpec = tween(if (anim) 800 else 0),
+            label = "hero",
+            modifier = Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.68f),
+        ) { key ->
             Image(
                 painterResource(heroineRes(key)), contentDescription = null,
-                contentScale = ContentScale.Fit, alignment = Alignment.BottomCenter,
+                contentScale = ContentScale.Fit, alignment = Alignment.BottomEnd,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val t = breathe.value
                     translationY = -t * with(density) { 6.dp.toPx() }
                     scaleX = 1f + 0.01f * t
                     scaleY = scaleX
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.85f, 1f)
                 },
             )
         }
-        Crossfade(targetState = theme.country, animationSpec = tween(if (anim) 600 else 0), label = "flag", modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)) { cc ->
+        Crossfade(targetState = theme.country, animationSpec = tween(if (anim) 600 else 0), label = "flag", modifier = Modifier.align(Alignment.TopStart).padding(14.dp)) { cc ->
             if (cc.isNotEmpty()) FlagImage(cc, 64.dp)
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEB05040F))))
-                .padding(top = 28.dp, bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.46f)
+                .background(Brush.horizontalGradient(listOf(Color(0xE605040F), Color.Transparent)))
+                .padding(16.dp),
+            horizontalAlignment = Alignment.Start,
         ) {
             if (!up) {
                 Text("нет данных", color = Color(0xFF6F6898), letterSpacing = 1.2.sp, fontSize = 11.sp)
@@ -324,7 +326,7 @@ fun HeroStage(
             }
             Text(
                 (theme.countryName.ifBlank { "Amnezia" }).uppercase(), color = Color.White, fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp, fontSize = 15.sp, textAlign = TextAlign.Center,
+                letterSpacing = 3.sp, fontSize = 15.sp, textAlign = TextAlign.Start,
             )
             Text(
                 if (theme.country.isNotEmpty()) "сервер · ${theme.country.uppercase()}" else "neon latex",
@@ -334,25 +336,75 @@ fun HeroStage(
     }
 }
 
-/** Низ портрета растворяется, чтобы фигура не упиралась в край полоски. */
-private fun Modifier.portraitBlend(): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Black,
-                0.78f to Color.Black,
-                1f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
-    }
+/** Широкий экран: колонка справа на всю высоту. Узкий телефон остаётся в потоке списка. */
+fun wideHeroineLayout(widthDp: Int): Boolean = widthDp >= 700
 
 /**
- * Полоска под вкладками. Фон страны уже нарисован на весь экран, поэтому здесь его нет:
- * стекло, мягкое свечение акцента и портрет целиком (голова выше стекла, низ растворяется).
- * Слева — флаг, русское имя и строка сервера или VPN.
+ * Героиня во весь рост, прижата к нижнему правому углу своей колонки.
+ * Слой не кликабельный: у картинки нет обработчика нажатий, кнопки живут в соседней колонке.
+ */
+@Composable
+fun HeroineRail(keys: List<String>, modifier: Modifier = Modifier) {
+    val shown = keys.ifEmpty { listOf("default") }.distinct().take(4)
+    val anim = LocalAnimations.current
+    val breathe = pingPong(2_750, anim, "rail")
+    val density = LocalDensity.current
+    val accent = LocalAccent.current
+    Box(modifier) {
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 18.dp).size(260.dp).background(
+                Brush.radialGradient(listOf(accent.copy(alpha = 0.42f), Color.Transparent)),
+            ),
+        )
+        val n = shown.size
+        shown.forEachIndexed { i, key ->
+            val fromRight = n - 1 - i
+            Image(
+                painterResource(heroineRes(key)),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomEnd,
+                modifier = Modifier
+                    .zIndex(if (n > 1 && i == n / 2) (n + 1).toFloat() else i.toFloat())
+                    .align(Alignment.BottomEnd)
+                    .fillMaxHeight(if (n == 1 || i == n / 2) 1f else 0.94f)
+                    .fillMaxWidth()
+                    .padding(end = (10 + fromRight * 36).dp)
+                    .graphicsLayer {
+                        val t = breathe.value
+                        translationY = -t * with(density) { 6.dp.toPx() }
+                        scaleX = 1f + 0.012f * t
+                        scaleY = scaleX
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.85f, 1f)
+                    },
+            )
+        }
+    }
+}
+
+/** Короткая стеклянная подпись, когда фигура уже стоит отдельной колонкой справа. */
+@Composable
+fun HeroCaption(banner: HeroBannerUi, modifier: Modifier = Modifier) {
+    val theme = banner.theme
+    val shape = RoundedCornerShape(22.dp)
+    val fan = banner.fanKeys.size > 1
+    Column(
+        modifier.widthIn(max = 560.dp)
+            .clip(shape)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+            .background(Brush.horizontalGradient(0f to Color(0xB80C0A18), 1f to Color(0x590C0A18)))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (theme.country.isNotEmpty() && !fan) FlagImage(theme.country, 44.dp)
+        Text(banner.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(banner.subtitle, color = Color(0xFFEFEAFF), fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Узкий экран: фигура в потоке списка, справа от подписи, целиком и без растворения низа.
+ * Ниже идут карточки на всю ширину — текст и кнопки она не закрывает.
  */
 @Composable
 fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
@@ -360,74 +412,43 @@ fun HeroBanner(banner: HeroBannerUi, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(22.dp)
     val accent = Color(theme.accent)
     val fan = banner.fanKeys.size > 1
-    Box(modifier.fillMaxWidth().height(308.dp)) {
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val bannerH = (screenH * 0.44f).coerceIn(280.dp, 440.dp)
+    val keys = if (fan) banner.fanKeys else listOf(theme.key)
+    Box(modifier.fillMaxWidth().height(bannerH)) {
         Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(176.dp)
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.56f).fillMaxHeight(0.58f)
                 .clip(shape)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color(0xB80C0A18),
-                        0.65f to Color(0x590C0A18),
-                        1f to Color(0x1A0C0A18),
-                    ),
-                ),
+                .background(Brush.horizontalGradient(0f to Color(0xB80C0A18), 1f to Color(0x590C0A18))),
         )
         Box(
-            Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).size(280.dp).background(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.50f), accent.copy(alpha = 0.14f), Color.Transparent),
-                ),
+            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp).size(bannerH * 0.48f).background(
+                Brush.radialGradient(listOf(accent.copy(alpha = 0.40f), Color.Transparent)),
             ),
         )
-        if (fan) {
-            Box(Modifier.align(Alignment.BottomEnd).fillMaxHeight().fillMaxWidth(0.72f)) {
-                banner.fanKeys.forEachIndexed { i, key ->
-                    Image(
-                        painterResource(heroineRes(key)),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.BottomCenter,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .fillMaxHeight(if (i == banner.fanKeys.lastIndex / 2) 1f else 0.90f)
-                            .fillMaxWidth(0.42f)
-                            .offset(x = ((banner.fanKeys.lastIndex - i) * -22).dp)
-                            .zIndex((banner.fanKeys.size - i).toFloat())
-                            .portraitBlend(),
-                    )
-                }
-            }
-        } else {
+        val n = keys.size
+        keys.forEachIndexed { i, key ->
             Image(
-                painterResource(heroineRes(theme.key)),
-                contentDescription = banner.title,
+                painterResource(heroineRes(key)),
+                contentDescription = if (!fan && i == 0) banner.title else null,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.BottomEnd,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).fillMaxHeight().fillMaxWidth(0.58f).portraitBlend(),
+                modifier = Modifier
+                    .zIndex((i + 1).toFloat())
+                    .align(Alignment.BottomEnd)
+                    .fillMaxHeight(if (n == 1 || i == n / 2) 1f else 0.92f)
+                    .fillMaxWidth(if (n == 1) 0.56f else 0.48f)
+                    .padding(end = ((n - 1 - i) * 16).dp),
             )
         }
         Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (fan) 0.42f else 0.56f).padding(16.dp),
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(if (fan) 0.46f else 0.48f).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (theme.country.isNotEmpty() && !fan) FlagImage(theme.country, 44.dp)
-            Text(
-                banner.title,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                banner.subtitle,
-                color = Color(0xFFEFEAFF),
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(banner.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(banner.subtitle, color = Color(0xFFEFEAFF), fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

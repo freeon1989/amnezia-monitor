@@ -46,11 +46,17 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 @keyframes breathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-7px) scale(1.012)}}
 @keyframes logoGlow{0%,86%,100%{box-shadow:0 0 18px var(--glow)}93%{box-shadow:0 0 34px var(--accent),0 0 64px var(--glow)}}
 @keyframes ring{0%,100%{opacity:.45;transform:scale(1)}50%{opacity:.8;transform:scale(1.03)}}
-/* ---- раскладка: шапка, вкладки, стеклянная полоска героини, затем карточки ---- */
-.app{position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:20px 22px 40px}
-.wrap{min-width:0}
-/* Полоска — стекло поверх уже нарисованного фона страны. Портрет выше полоски и не заперт в карточке. */
-.stage{position:relative;--hero-h:348px;height:208px;margin:152px 0 16px;overflow:visible;background:none;border:0;box-shadow:none}
+/* ---- раскладка: шапка, вкладки, подпись страны, героиня во весь рост справа, затем карточки ---- */
+.app{position:relative;z-index:2;max-width:none;margin:0;padding:20px 22px 40px}
+.wrap{min-width:0;max-width:1560px}
+/* Шапка и вкладки выше фигуры: клики по кнопкам не перекрываются, даже если голова чуть заходит на ряд. */
+header,nav.tabs{position:relative;z-index:5}
+/* Героиня — отдельный слой справа на всю высоту окна, прижата к нижнему правому углу.
+   Карточки остаются слева: у панели есть правый отступ, у фигуры pointer-events:none. */
+:root{--side-w:clamp(260px,34vw,640px);--hero-gutter:clamp(220px,30vw,560px)}
+.app:has(#dashView:not([hidden])){padding-right:calc(22px + var(--hero-gutter))}
+.hero-row{margin:0 0 16px}
+.stage{position:relative;width:min(100%,640px);height:auto;margin:0;overflow:visible;background:none;border:0;box-shadow:none}
 .stage-glass{position:absolute;inset:0;z-index:0;border-radius:22px;overflow:hidden;pointer-events:none;
   border:1px solid rgba(255,255,255,0.08);
   background:linear-gradient(90deg, rgba(12, 10, 24, 0.72) 0%, rgba(12, 10, 24, 0.35) 65%, rgba(12, 10, 24, 0.10) 100%);
@@ -64,9 +70,11 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
   linear-gradient(180deg,rgba(5,4,15,.28) 0%,transparent 34%,rgba(5,4,15,.72) 100%)}
 .stage-copy{position:absolute;left:0;top:0;bottom:0;width:min(58%,680px);z-index:5;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;
   padding:14px 16px 14px 16px;pointer-events:none}
-.hero-banner .stage-copy{justify-content:center;gap:8px;padding:16px 18px}
-/* Мягкое свечение акцента за портретом. Кольца нагрузки остаются, но без диска флага и сетки. */
-.globe{position:absolute;right:2%;bottom:-6%;width:min(48%,calc(var(--hero-h) * .78));aspect-ratio:1;border-radius:50%;z-index:1;opacity:1;pointer-events:none;
+.hero-banner .stage-copy{position:relative;left:auto;top:auto;bottom:auto;width:auto;max-width:none;justify-content:center;gap:8px;padding:16px 18px}
+/* Мягкое свечение акцента за фигурой. Кольца нагрузки остаются, но без диска флага и сетки. */
+.hero-side{position:fixed;top:0;right:0;bottom:0;width:var(--side-w);z-index:3;pointer-events:none;overflow:visible}
+.hero-side *{pointer-events:none}
+.globe{position:absolute;right:8%;bottom:10%;width:min(72%,420px);aspect-ratio:1;border-radius:50%;z-index:1;opacity:1;pointer-events:none;
   background:radial-gradient(circle at 58% 46%, var(--glow) 0%, transparent 66%)}
 .globe-flag{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;opacity:0;z-index:0;
   -webkit-mask-image:radial-gradient(circle,#000 62%,transparent 74%);mask-image:radial-gradient(circle,#000 62%,transparent 74%)}
@@ -80,32 +88,30 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe 
 .globe-rings.down .trk,.globe-rings.down .trk.thin{stroke:rgba(111,104,152,.35)}
 .globe-rings.down .arc{stroke:#6f6898}
 html.noanim .globe-rings .arc{transition:none!important}
-/* Портрет выше стеклянной полоски: contain, голова не обрезается, низ растворяется */
-.hero{position:absolute;right:1%;bottom:0;width:auto;max-width:46%;height:var(--hero-h);object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;z-index:4;
-  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 12px 18px rgba(0,0,0,.28));pointer-events:none;
-  -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 82%,transparent 100%);mask-image:linear-gradient(180deg,#000 0%,#000 82%,transparent 100%)}
+/* Фигура целиком: contain, низ кадра на нижнем крае окна, без растворения и без обрезки. */
+.hero{position:absolute;right:0;bottom:0;width:100%;height:100%;object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;z-index:4;
+  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 18px 24px rgba(0,0,0,.35));pointer-events:none}
 .hero.on{opacity:1}
-/* Вкладка «Все серверы»: несколько героинь веером из тех же файлов */
+/* Вкладка «Все серверы»: несколько героинь веером из тех же файлов, тоже во весь рост */
 .cast{position:absolute;inset:0;z-index:3;display:none;pointer-events:none;overflow:visible}
-.stage.cast-on .cast{display:block}
-.stage.cast-on .hero{opacity:0;animation:none}
-.cast-hero{position:absolute;bottom:0;width:auto;object-fit:contain;object-position:center bottom;opacity:0;transition:opacity .8s ease;
-  transform-origin:50% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 10px 16px rgba(0,0,0,.28));pointer-events:none;
-  -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%);mask-image:linear-gradient(180deg,#000 0%,#000 80%,transparent 100%)}
+.hero-side.cast-on .cast{display:block}
+.hero-side.cast-on .hero{opacity:0;animation:none}
+.cast-hero{position:absolute;bottom:0;width:auto;max-width:78%;height:100%;object-fit:contain;object-position:right bottom;opacity:0;transition:opacity .8s ease;
+  transform-origin:80% 100%;animation:breathe 5.5s ease-in-out infinite;filter:drop-shadow(0 16px 22px rgba(0,0,0,.35));pointer-events:none}
 .cast-hero.on{opacity:1}
 .cast-hero:nth-child(2){animation-delay:.7s}
 .cast-hero:nth-child(3){animation-delay:1.4s}
 .cast-hero:nth-child(4){animation-delay:2.1s}
-.cast[data-n="1"] .cast-hero:nth-child(1){right:6%;height:var(--hero-h);z-index:3}
-.cast[data-n="2"] .cast-hero:nth-child(1){right:16%;height:calc(var(--hero-h) * .9);z-index:2}
-.cast[data-n="2"] .cast-hero:nth-child(2){right:1%;height:var(--hero-h);z-index:3}
-.cast[data-n="3"] .cast-hero:nth-child(1){right:18%;height:calc(var(--hero-h) * .86);z-index:1}
-.cast[data-n="3"] .cast-hero:nth-child(2){right:8%;height:var(--hero-h);z-index:3}
-.cast[data-n="3"] .cast-hero:nth-child(3){right:0;height:calc(var(--hero-h) * .92);z-index:2}
-.cast[data-n="4"] .cast-hero:nth-child(1){right:20%;height:calc(var(--hero-h) * .82);z-index:1}
-.cast[data-n="4"] .cast-hero:nth-child(2){right:13%;height:calc(var(--hero-h) * .94);z-index:3}
-.cast[data-n="4"] .cast-hero:nth-child(3){right:6%;height:var(--hero-h);z-index:4}
-.cast[data-n="4"] .cast-hero:nth-child(4){right:0;height:calc(var(--hero-h) * .88);z-index:2}
+.cast[data-n="1"] .cast-hero:nth-child(1){right:0;height:100%;z-index:3}
+.cast[data-n="2"] .cast-hero:nth-child(1){right:18%;height:94%;z-index:2}
+.cast[data-n="2"] .cast-hero:nth-child(2){right:0;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(1){right:28%;height:90%;z-index:1}
+.cast[data-n="3"] .cast-hero:nth-child(2){right:12%;height:100%;z-index:3}
+.cast[data-n="3"] .cast-hero:nth-child(3){right:0;height:94%;z-index:2}
+.cast[data-n="4"] .cast-hero:nth-child(1){right:34%;height:88%;z-index:1}
+.cast[data-n="4"] .cast-hero:nth-child(2){right:22%;height:96%;z-index:3}
+.cast[data-n="4"] .cast-hero:nth-child(3){right:10%;height:100%;z-index:4}
+.cast[data-n="4"] .cast-hero:nth-child(4){right:0;height:92%;z-index:2}
 
 .stage-flag{position:static;width:48px;height:36px;border-radius:8px;object-fit:cover;display:none;align-self:flex-start;
   box-shadow:0 0 0 1px rgba(255,255,255,.28),0 0 16px var(--glow)}
@@ -334,11 +340,17 @@ html.noanim .petals{display:none}
 .tune-item{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:13px}
 @media (max-width:1380px){.row2{grid-template-columns:300px 1fr}.set-grid{grid-template-columns:1fr}}
 @media (max-width:1240px){.row4{grid-template-columns:1fr}}
-@media (max-width:1100px){.row4{grid-template-columns:1.25fr 1fr}.stage-copy{width:min(62%,680px)}}
-@media (max-height:700px){.stage{--hero-h:260px;height:156px;margin-top:116px}.caption b{font-size:18px}#capSub,.stage-load{font-size:12px}}
-@media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}}
-@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}.stage{--hero-h:240px;height:150px;margin-top:100px}
-  .hero{max-width:54%}.stage-copy{width:60%}.caption b{font-size:18px}.gallery-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+@media (max-width:1100px){.row4{grid-template-columns:1.25fr 1fr}}
+@media (max-height:700px){.caption b{font-size:18px}#capSub,.stage-load{font-size:12px}}
+@media (max-width:900px){.blk-sum{grid-template-columns:1fr}.row2,.row4{grid-template-columns:1fr}
+  .app:has(#dashView:not([hidden])){padding-right:14px}
+  .hero-row{display:grid;grid-template-columns:minmax(0,1fr) min(44%,210px);align-items:stretch;gap:8px;min-height:0}
+  .stage{width:auto;max-width:none;min-height:clamp(200px,42vh,300px)}
+  .hero-side{position:relative;top:auto;right:auto;bottom:auto;width:100%;height:clamp(200px,42vh,300px);min-height:0;z-index:1}
+  .hero-banner .stage-copy{height:100%;min-height:clamp(200px,42vh,300px);justify-content:center}}
+@media (max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}.app{padding:14px}
+  .app:has(#dashView:not([hidden])){padding-right:14px}
+  .caption b{font-size:18px}.gallery-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
   .tab{min-width:132px;padding:8px 10px 8px 8px}
   .hbar.wide{grid-template-columns:minmax(0,1fr) 36px 84px}.hbar.wide .b{display:none}
   .tlrow{grid-template-columns:92px 1fr}}
@@ -361,7 +373,8 @@ html.noanim .petals{display:none}
 .gal-preview[hidden]{display:none}
 .gal-sheet{position:relative;width:min(920px,100%);height:min(78vh,640px);min-height:320px;border-radius:22px;overflow:hidden;border:1px solid var(--line);background:#07051a;box-shadow:0 24px 70px rgba(0,0,0,.55)}
 .gal-sheet .stage-bg{opacity:1}
-.gal-sheet .hero-still{position:absolute;right:12px;bottom:12px;width:min(46%,400px);height:calc(100% - 24px);object-fit:contain;object-position:right bottom;z-index:3;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5))}
+.gal-sheet .stage-copy{width:min(46%,440px)}
+.gal-sheet .hero-still{position:absolute;right:0;bottom:0;width:min(54%,480px);height:100%;object-fit:contain;object-position:right bottom;z-index:3;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5));pointer-events:none}
 .gal-actions{position:relative;z-index:4;display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;pointer-events:auto}
 .gal-actions .btn{pointer-events:auto}
 </style>
@@ -388,8 +401,16 @@ html.noanim .petals{display:none}
     <div id="cascade"></div>
   </section>
   <nav class="tabs" id="tabs"></nav>
+  <div class="hero-row">
   <aside class="stage hero-banner" id="stage" aria-label="Героиня страны">
     <div class="stage-glass" aria-hidden="true"></div>
+    <div class="stage-copy">
+      <img class="stage-flag" id="stFlag" alt="">
+      <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
+      <div class="stage-load" id="stageLoad"></div>
+    </div>
+  </aside>
+  <div class="hero-side" id="heroSide" aria-hidden="true">
     <div class="globe" id="globe">
       <img class="globe-flag" id="gfA" alt=""><img class="globe-flag" id="gfB" alt="">
       <div class="globe-veil"></div>
@@ -402,12 +423,8 @@ html.noanim .petals{display:none}
     </div>
     <img class="hero" id="heroA" alt=""><img class="hero" id="heroB" alt="">
     <div class="cast" id="cast" data-n="0"><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""><img class="cast-hero" alt=""></div>
-    <div class="stage-copy">
-      <img class="stage-flag" id="stFlag" alt="">
-      <div class="caption"><b id="capName">Amnezia</b><span id="capSub">neon latex</span></div>
-      <div class="stage-load" id="stageLoad"></div>
-    </div>
-  </aside>
+  </div>
+  </div>
   <section class="card" id="homeBoard" hidden></section>
   <div id="tuneBack" class="tune-back" hidden></div>
   <div id="srvBody" class="xfade">
@@ -541,6 +558,7 @@ function applyCast(themes){
   const same = curTheme===sig;
   curTheme = sig;
   $("stage").classList.add("cast-on");
+  const side=$("heroSide"); if(side) side.classList.add("cast-on");
   $("heroA").classList.remove("on"); $("heroB").classList.remove("on");
   const box=$("cast"); box.dataset.n=String(themes.length);
   const imgs=[...box.querySelectorAll(".cast-hero")];
@@ -574,9 +592,10 @@ function applyTheme(t, sub){
   if(curTheme===sig && stage && !stage.classList.contains("cast-on")) return;
   curTheme = sig;
   if(stage) stage.classList.remove("cast-on");
+  const side=$("heroSide"); if(side) side.classList.remove("cast-on");
   clearInterval(castTimer); castTimer=null; bgCycle=[];
   paintChrome(t);
-  // героиня: две картинки, новая проявляется поверх старой (crossfade), целиком, без обрезки головы. Фон страны уже на всей странице.
+  // героиня: две картинки, новая проявляется поверх старой (crossfade). Фигура целиком, во весь рост справа. Фон страны уже на всей странице.
   const imgs=[$("heroA"),$("heroB")], next=imgs[heroTurn^1], prev=imgs[heroTurn];
   const show=()=>{ next.classList.add("on"); prev.classList.remove("on"); heroTurn^=1; };
   if(next.getAttribute("src")===t.heroine && next.complete) show();

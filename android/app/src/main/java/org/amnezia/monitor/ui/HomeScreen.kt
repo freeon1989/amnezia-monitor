@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,7 @@ import org.amnezia.monitor.data.HostKeyMismatch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -170,10 +172,12 @@ fun HomeScreen(
             )
         },
     ) { padding ->
+        val wide = wideHeroineLayout(LocalConfiguration.current.screenWidthDp)
+        Row(Modifier.fillMaxSize().padding(padding)) {
         PullToRefreshBox(
             isRefreshing = home.refreshing,
             onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -192,7 +196,7 @@ fun HomeScreen(
                         }
                     }
                 }
-                item(key = "hero-banner") { HeroBanner(banner) }
+                item(key = "hero-banner") { if (wide) HeroCaption(banner) else HeroBanner(banner) }
                 if (!home.hasEndpoint && home.selectedTab != PHONE) {
                     item { WelcomeCard(onSettings) }
                 }
@@ -273,6 +277,11 @@ fun HomeScreen(
                 }
                 }
             }
+        }
+        if (wide) {
+            val keys = if (banner.fanKeys.size > 1) banner.fanKeys else listOf(banner.theme.key)
+            HeroineRail(keys, Modifier.weight(0.48f).fillMaxHeight())
+        }
         }
     }
 }
